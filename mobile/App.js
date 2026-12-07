@@ -9,6 +9,7 @@ import {
   RefreshControl,
   StatusBar,
   Animated,
+  Image,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -110,6 +111,7 @@ function getSpecialIslamicDay(hijri) {
   }
   return null;
 }
+
 function SalamGreeting() {
   const [visible, setVisible] = useState(true);
   const opacity = React.useRef(new Animated.Value(0)).current;
@@ -206,6 +208,7 @@ function SalamGreeting() {
     </Animated.View>
   );
 }
+
 function MainScreen() {
   const [engineActive, setEngineActive] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -418,15 +421,36 @@ function MainScreen() {
           <RefreshControl refreshing={refreshing} onRefresh={onPullRefresh} tintColor="#34d399" />
         }
       >
-        {/* Clean Spiritual Header */}
-        <View className="flex-row justify-between items-center mb-5 mt-1">
-          <View>
-            <Text style={{ color: '#f8fafc' }} className="text-3xl font-bold tracking-tight">
-              Sakinah
-            </Text>
-            <Text style={{ color: '#6ee7b7' }} className="text-xs font-medium mt-0.5">
-              {prayerData?.hijriDate || 'Sunnah Duas for Every Moment'}
-            </Text>
+        {/* Header: Logo + Bilingual Title + Live Status */}
+        <View className="flex-row justify-between items-center mb-5 mt-1 gap-2">
+          <View className="flex-row items-center gap-3 flex-1">
+            <Image
+              source={require('./assets/cresent.png')}
+              style={{ width: 42, height: 42, borderRadius: 12 }}
+            />
+            <View style={{ flex: 1 }}>
+              <View className="flex-row items-center flex-wrap gap-1.5">
+                <Text style={{ color: '#f8fafc', fontSize: 20, fontWeight: '700' }}>
+                  DhikrWay
+                </Text>
+                <Text style={{ color: '#34d399', fontSize: 16, fontWeight: '300' }}>
+                  |
+                </Text>
+                <Text
+                  style={{
+                    color: '#a7f3d0',
+                    fontSize: 18,
+                    fontWeight: '700',
+                    writingDirection: 'rtl',
+                  }}
+                >
+                  طريق الذكر
+                </Text>
+              </View>
+              <Text style={{ color: '#6ee7b7' }} className="text-xs font-medium mt-0.5">
+                {prayerData?.hijriDate || 'Sunnah Duas for Every Moment'}
+              </Text>
+            </View>
           </View>
 
           <TouchableOpacity
@@ -749,7 +773,7 @@ function MainScreen() {
           </View>
         )}
       </ScrollView>
-            <SalamGreeting />
+      <SalamGreeting />
     </SafeAreaView>
   );
 }

@@ -1,10 +1,15 @@
 {
   "expo": {
-    "name": "Context-Aware Dua Engine",
+    "name": "DhikrWay | طريق الذكر",
     "slug": "mobile",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/cresent.png",
+    "splash": {
+      "image": "./assets/cresent.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#08142b"
+    },
     "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": true,
@@ -32,10 +37,8 @@
         "android.permission.POST_NOTIFICATIONS"
       ],
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "backgroundColor": "#08142b",
+        "foregroundImage": "./assets/cresent.png"
       }
     },
     "plugins": [
