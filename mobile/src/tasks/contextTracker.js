@@ -1,0 +1,206 @@
+import * as Location from 'expo-location';
+import * as TaskManager from 'expo-task-manager';
+import * as Notifications from 'expo-notifications';
+
+export const BACKGROUND_LOCATION_TASK = 'DUA_BACKGROUND_LOCATION_TASK';
+export const MOSQUE_GEOFENCE_TASK = 'DUA_MOSQUE_GEOFENCE_TASK';
+
+const API_URL = process.env.EXPO_PUBLIC_API_URL;
+
+let lastNotified = {};
+let foregroundSubscription = null;
+
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowBanner: true,
+    shouldShowList: true,
+    shouldPlaySound: true,
+    shouldSetBadge: false,
+  }),
+});
+
+async function sendDuaNotification(dua) {
+  const now = Date.now();
+  const cooldownMs = 15 * 60 * 1000;
+
+  if (lastNotified[dua.slug] && now - lastNotified[dua.slug] < cooldownMs) {
+    return;
+  }
+
+  lastNotified[dua.slug] = now;
+
+  await Notifications.scheduleNotificationAsync({
+    content: {
+      title: `📿 ${dua.title}`,
+      body: `${dua.arabic}\n${dua.transliteration}`,
+      data: { dua },
+    },
+    trigger: null,
+  });
+}
+
+export async function evaluateContext({
+  lat,
+  lon,
+  speedMph = 0,
+  enteredMosque = false,
+  exitedMosque = false,
+}) {
+  if (!API_URL) {
+    throw new Error('EXPO_PUBLIC_API_URL is missing in mobile/.env');
+  }
+
+  const response = await fetch(`${API_URL}/api/context`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ lat, lon, speedMph, enteredMosque, exitedMosque }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Backend error: ${response.status}`);
+  }
+
+  return response.json();
+}
+
+// Background Location Task (used in Dev/Production builds)
+TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }) => {
+  if (error || !data?.locations?.length) return;
+  const latest = data.locations[0];
+  const { latitude, longitude, speed } = latest.coords;
+  const speedMph = speed && speed > 0 ? speed * 2.23694 : 0;
+
+  try {
+    const result = await evaluateContext({ lat: latitude, lon: longitude, speedMph });
+    for (const dua of result.triggeredDuas || []) {
+      await sendDuaNotification(dua);
+    }
+  } catch (err) {
+    console.warn('Background context check failed:', err.message);
+  }
+});
+
+// Mosque Geofence Task (Enter & Exit)
+TaskManager.defineTask(MOSQUE_GEOFENCE_TASK, async ({ data: { eventType, region }, error }) => {
+  if (error) return;
+
+  const enteredMosque = eventType === Location.GeofencingEventType.Enter;
+  const exitedMosque = eventType === Location.GeofencingEventType.Exit;
+
+  if (enteredMosque || exitedMosque) {
+    try {
+      const result = await evaluateContext({
+        lat: region.latitude,
+        lon: region.longitude,
+        speedMph: 0,
+        enteredMosque,
+        exitedMosque,
+      });
+
+      const targetSlug = enteredMosque ? 'mosque-entry' : 'mosque-exit';
+      const dua = result.triggeredDuas?.find((d) => d.slug === targetSlug);
+      if (dua) {
+        await sendDuaNotification(dua);
+      }
+    } catch (err) {
+      console.warn('Mosque geofence trigger failed:', err.message);
+    }
+  }
+});
+
+export async function startContextEngine() {
+  try {
+    await Notifications.requestPermissionsAsync();
+  } catch (e) {
+    console.warn('Notification permission skipped:', e.message);
+  }
+
+  const { status: fgStatus } = await Location.requestForegroundPermissionsAsync();
+  if (fgStatus !== 'granted') {
+    throw new Error('Location permission is required to run the Dua Engine.');
+  }
+
+  const currentPos = await Location.getCurrentPositionAsync({
+    accuracy: Location.Accuracy.Balanced,
+  });
+
+  // Start live foreground GPS watcher (works in Expo Go on iOS & Android)
+  if (!foregroundSubscription) {
+    foregroundSubscription = await Location.watchPositionAsync(
+      {
+        accuracy: Location.Accuracy.Balanced,
+        timeInterval: 30000, // every 30s
+        distanceInterval: 25, // or every 25m
+      },
+      async (loc) => {
+        const speedMph = loc.coords.speed && loc.coords.speed > 0 ? loc.coords.speed * 2.23694 : 0;
+        try {
+          const result = await evaluateContext({
+            lat: loc.coords.latitude,
+            lon: loc.coords.longitude,
+            speedMph,
+          });
+          for (const dua of result.triggeredDuas || []) {
+            await sendDuaNotification(dua);
+          }
+        } catch (err) {
+          console.warn('Foreground watch check failed:', err.message);
+        }
+      }
+    );
+  }
+
+  // Try background location + mosque geofencing (silently skipped if Expo Go on iOS blocks background)
+  try {
+    const { status: bgStatus } = await Location.requestBackgroundPermissionsAsync();
+    if (bgStatus === 'granted') {
+      const { latitude, longitude } = currentPos.coords;
+      const mosqueRes = await fetch(
+        `${API_URL}/api/mosques?lat=${latitude}&lon=${longitude}&radius=5000`
+      );
+      const { mosques } = await mosqueRes.json();
+
+      if (mosques && mosques.length > 0) {
+        const regions = mosques.map((m) => ({ ...m, notifyOnExit: true }));
+        await Location.startGeofencingAsync(MOSQUE_GEOFENCE_TASK, regions);
+      }
+
+      const isRunning = await Location.hasStartedLocationUpdatesAsync(BACKGROUND_LOCATION_TASK);
+      if (!isRunning) {
+        await Location.startLocationUpdatesAsync(BACKGROUND_LOCATION_TASK, {
+          accuracy: Location.Accuracy.Balanced,
+          timeInterval: 60000,
+          distanceInterval: 50,
+          foregroundService: {
+            notificationTitle: 'Context-Aware Dua Engine',
+            notificationBody: 'Monitoring weather, speed & nearby mosques.',
+          },
+        });
+      }
+    }
+  } catch (bgErr) {
+    console.log('Running in foreground mode (Expo Go):', bgErr.message);
+  }
+
+  return currentPos;
+}
+
+export async function stopContextEngine() {
+  if (foregroundSubscription) {
+    foregroundSubscription.remove();
+    foregroundSubscription = null;
+  }
+
+  try {
+    const locRunning = await Location.hasStartedLocationUpdatesAsync(BACKGROUND_LOCATION_TASK);
+    if (locRunning) {
+      await Location.stopLocationUpdatesAsync(BACKGROUND_LOCATION_TASK);
+    }
+    const geoRunning = await Location.hasStartedGeofencingAsync(MOSQUE_GEOFENCE_TASK);
+    if (geoRunning) {
+      await Location.stopGeofencingAsync(MOSQUE_GEOFENCE_TASK);
+    }
+  } catch {
+    // Ignore when background tasks aren't active in Expo Go
+  }
+}
