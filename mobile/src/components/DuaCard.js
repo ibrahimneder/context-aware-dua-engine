@@ -18,36 +18,38 @@ export default function DuaCard({
 
   return (
     <View
-      className={`rounded-2xl p-5 mb-4 border ${
+      className={`rounded-2xl p-5 mb-4 border overflow-hidden ${
         highlighted
           ? 'bg-emerald-950/90 border-emerald-500'
           : 'bg-slate-900 border-slate-800'
       }`}
     >
-      {/* Top Row: Category Badge + Reference + Favorite Button */}
+      {/* Top Row: Category Badge (Left) + Favorite Star (Pinned Right) */}
       <View className="flex-row justify-between items-center mb-3">
         <View className={`px-3 py-1 rounded-full ${badge.bg}`}>
           <Text className={`text-xs font-semibold ${badge.text}`}>{badge.label}</Text>
         </View>
 
-        <View className="flex-row items-center gap-3">
-          <Text className="text-xs text-slate-400">{dua.reference}</Text>
-          {onToggleFavorite && (
-            <TouchableOpacity
-              onPress={() => onToggleFavorite(dua.slug)}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            >
-              <Text style={{ fontSize: 18, color: isFavorite ? '#fbbf24' : '#64748b' }}>
-                {isFavorite ? '★' : '☆'}
-              </Text>
-            </TouchableOpacity>
-          )}
-        </View>
+        {onToggleFavorite && (
+          <TouchableOpacity
+            onPress={() => onToggleFavorite(dua.slug)}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
+            <Text style={{ fontSize: 20, color: isFavorite ? '#fbbf24' : '#64748b' }}>
+              {isFavorite ? '★' : '☆'}
+            </Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       {/* Title */}
-      <Text style={{ color: '#ffffff' }} className="text-lg font-bold text-white mb-3">
+      <Text style={{ color: '#ffffff' }} className="text-lg font-bold text-white mb-1">
         {dua.title}
+      </Text>
+
+      {/* Hadith / Quran Reference (wraps cleanly on any screen width) */}
+      <Text style={{ color: '#94a3b8' }} className="text-xs text-slate-400 mb-3">
+        Source: {dua.reference}
       </Text>
 
       {/* Arabic Text */}

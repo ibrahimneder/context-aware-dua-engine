@@ -69,6 +69,7 @@ function MainScreen() {
   const [allDuas, setAllDuas] = useState([]);
   const [favorites, setFavorites] = useState([]);
   const [prayerData, setPrayerData] = useState(null);
+  const [prayerError, setPrayerError] = useState(null);
   const [activeTab, setActiveTab] = useState('all'); // 'all' | 'prayers' | 'favorites'
 
   const loadLocalStorage = useCallback(async () => {
@@ -124,17 +125,50 @@ function MainScreen() {
   }, []);
 
   const fetchPrayerTimes = useCallback(async (lat, lon) => {
-    try {
-      const res = await fetch(`${API_URL}/api/prayer-times?lat=${lat}&lon=${lon}&method=2`);
+  setPrayerError(null);
+  try {
+    const res = await fetch(`${API_URL}/api/prayer-times?lat=${lat}&lon=${lon}&method=2`);
+    if (res.ok) {
       const data = await res.json();
       if (data?.timings) {
         setPrayerData(data);
         await AsyncStorage.setItem(CACHE_PRAYERS_KEY, JSON.stringify(data));
+        return;
       }
-    } catch (err) {
-      console.warn('Could not refresh prayer times:', err.message);
     }
-  }, []);
+    throw new Error('Backend prayer route unavailable');
+  } catch {
+    try {
+      const ts = Math.floor(Date.now() / 1000);
+      const directRes = await fetch(
+        `https://api.aladhan.com/v1/timings/${ts}?latitude=${lat}&longitude=${lon}&method=2`
+      );
+      const json = await directRes.json();
+      const d = json?.data;
+      if (d?.timings) {
+        const formatted = {
+          timings: {
+            Fajr: d.timings.Fajr,
+            Sunrise: d.timings.Sunrise,
+            Dhuhr: d.timings.Dhuhr,
+            Asr: d.timings.Asr,
+            Maghrib: d.timings.Maghrib,
+            Isha: d.timings.Isha,
+          },
+          hijriDate: `${d.date.hijri.day} ${d.date.hijri.month.en} ${d.date.hijri.year} AH`,
+          gregorianDate: d.date.readable,
+          methodName: d.meta?.method?.name || 'ISNA',
+        };
+        setPrayerData(formatted);
+        await AsyncStorage.setItem(CACHE_PRAYERS_KEY, JSON.stringify(formatted));
+        return;
+      }
+      setPrayerError('Could not load prayer times.');
+    } catch (fallbackErr) {
+      setPrayerError(fallbackErr.message);
+    }
+  }
+}, []);
 
   const refreshLiveContext = useCallback(
     async (overrides = {}) => {
@@ -516,9 +550,19 @@ function MainScreen() {
                   })}
                 </>
               ) : (
-                <Text style={{ color: '#94a3b8' }} className="text-sm">
-                  Fetching live Sunni prayer times for your location...
-                </Text>
+                <View>
+                      <Text style={{ color: '#94a3b8' }} className="text-sm mb-3">
+                          {prayerError || 'Loading live Sunni prayer times for your location...'}
+                      </Text>
+                      <TouchableOpacity
+                    onPress={() => refreshLiveContext()}
+                    className="bg-sky-900/50 border border-sky-500 rounded-xl py-2.5 items-center"
+  >
+                    <Text style={{ color: '#7dd3fc' }} className="text-xs font-bold">
+                     Retry Prayer Times
+                      </Text>
+                </TouchableOpacity>
+                </View>
               )}
             </View>
           )}
