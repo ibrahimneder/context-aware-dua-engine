@@ -45,6 +45,7 @@ export async function evaluateContext({
   speedMph = 0,
   enteredMosque = false,
   exitedMosque = false,
+  simulateWeather = null,
 }) {
   if (!API_URL) {
     throw new Error('EXPO_PUBLIC_API_URL is missing in mobile/.env');
@@ -53,7 +54,14 @@ export async function evaluateContext({
   const response = await fetch(`${API_URL}/api/context`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ lat, lon, speedMph, enteredMosque, exitedMosque }),
+    body: JSON.stringify({
+      lat,
+      lon,
+      speedMph,
+      enteredMosque,
+      exitedMosque,
+      simulateWeather,
+    }),
   });
 
   if (!response.ok) {

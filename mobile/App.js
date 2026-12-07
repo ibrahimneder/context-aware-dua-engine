@@ -21,7 +21,41 @@ import {
 
 const API_URL = process.env.EXPO_PUBLIC_API_URL;
 const CACHE_DUAS_KEY = '@dua_engine_cached_duas';
+const CACHE_PRAYERS_KEY = '@dua_engine_cached_prayers';
 const FAVORITES_KEY = '@dua_engine_favorites';
+
+const PRAYER_ORDER = ['Fajr', 'Sunrise', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
+
+function formatTo12Hour(timeStr) {
+  if (!timeStr) return '--:--';
+  const clean = timeStr.split(' ')[0];
+  const [hourStr, minStr] = clean.split(':');
+  let hour = parseInt(hourStr, 10);
+  const ampm = hour >= 12 ? 'PM' : 'AM';
+  hour = hour % 12 || 12;
+  return `${hour}:${minStr} ${ampm}`;
+}
+
+function getNextPrayerInfo(timings) {
+  if (!timings) return null;
+  const now = new Date();
+  const nowMins = now.getHours() * 60 + now.getMinutes();
+
+  for (const name of PRAYER_ORDER) {
+    const clean = (timings[name] || '').split(' ')[0];
+    const [h, m] = clean.split(':').map(Number);
+    if (isNaN(h) || isNaN(m)) continue;
+    const prayerMins = h * 60 + m;
+    if (prayerMins > nowMins) {
+      const diff = prayerMins - nowMins;
+      const hrs = Math.floor(diff / 60);
+      const mins = diff % 60;
+      const countdown = hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
+      return { name, countdown };
+    }
+  }
+  return { name: 'Fajr', countdown: 'Tomorrow' };
+}
 
 function MainScreen() {
   const [engineActive, setEngineActive] = useState(false);
@@ -34,14 +68,15 @@ function MainScreen() {
   const [triggeredDuas, setTriggeredDuas] = useState([]);
   const [allDuas, setAllDuas] = useState([]);
   const [favorites, setFavorites] = useState([]);
-  const [activeTab, setActiveTab] = useState('all'); // 'all' | 'favorites'
+  const [prayerData, setPrayerData] = useState(null);
+  const [activeTab, setActiveTab] = useState('all'); // 'all' | 'prayers' | 'favorites'
 
-  // Load cached Duas & Favorites immediately on startup
   const loadLocalStorage = useCallback(async () => {
     try {
-      const [cachedJson, favJson] = await Promise.all([
+      const [cachedJson, favJson, prayersJson] = await Promise.all([
         AsyncStorage.getItem(CACHE_DUAS_KEY),
         AsyncStorage.getItem(FAVORITES_KEY),
+        AsyncStorage.getItem(CACHE_PRAYERS_KEY),
       ]);
       if (cachedJson) {
         const parsed = JSON.parse(cachedJson);
@@ -52,9 +87,10 @@ function MainScreen() {
       }
       if (favJson) {
         const parsedFavs = JSON.parse(favJson);
-        if (Array.isArray(parsedFavs)) {
-          setFavorites(parsedFavs);
-        }
+        if (Array.isArray(parsedFavs)) setFavorites(parsedFavs);
+      }
+      if (prayersJson) {
+        setPrayerData(JSON.parse(prayersJson));
       }
     } catch (err) {
       console.warn('Could not read local cache:', err.message);
@@ -83,38 +119,58 @@ function MainScreen() {
         await AsyncStorage.setItem(CACHE_DUAS_KEY, JSON.stringify(data));
       }
     } catch (err) {
-      console.warn('Using cached Duas (offline or waking up):', err.message);
+      console.warn('Using cached Duas:', err.message);
     }
   }, []);
 
-  const refreshLiveContext = useCallback(async (overrides = {}) => {
-    setError(null);
+  const fetchPrayerTimes = useCallback(async (lat, lon) => {
     try {
-      const pos = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Balanced,
-      });
-
-      const speedMph =
-        overrides.speedMph !== undefined
-          ? overrides.speedMph
-          : pos.coords.speed && pos.coords.speed > 0
-          ? pos.coords.speed * 2.23694
-          : 0;
-
-      const data = await evaluateContext({
-        lat: pos.coords.latitude,
-        lon: pos.coords.longitude,
-        speedMph,
-        enteredMosque: overrides.enteredMosque || false,
-      });
-
-      setContext(data.context);
-      setTriggeredDuas(data.triggeredDuas || []);
-      setIsOfflineCache(false);
+      const res = await fetch(`${API_URL}/api/prayer-times?lat=${lat}&lon=${lon}&method=2`);
+      const data = await res.json();
+      if (data?.timings) {
+        setPrayerData(data);
+        await AsyncStorage.setItem(CACHE_PRAYERS_KEY, JSON.stringify(data));
+      }
     } catch (err) {
-      setError(err.message);
+      console.warn('Could not refresh prayer times:', err.message);
     }
   }, []);
+
+  const refreshLiveContext = useCallback(
+    async (overrides = {}) => {
+      setError(null);
+      try {
+        const pos = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+        });
+
+        const speedMph =
+          overrides.speedMph !== undefined
+            ? overrides.speedMph
+            : pos.coords.speed && pos.coords.speed > 0
+            ? pos.coords.speed * 2.23694
+            : 0;
+
+        const [contextRes] = await Promise.all([
+          evaluateContext({
+            lat: pos.coords.latitude,
+            lon: pos.coords.longitude,
+            speedMph,
+            enteredMosque: overrides.enteredMosque || false,
+            simulateWeather: overrides.simulateWeather || null,
+          }),
+          fetchPrayerTimes(pos.coords.latitude, pos.coords.longitude),
+        ]);
+
+        setContext(contextRes.context);
+        setTriggeredDuas(contextRes.triggeredDuas || []);
+        setIsOfflineCache(false);
+      } catch (err) {
+        setError(err.message);
+      }
+    },
+    [fetchPrayerTimes]
+  );
 
   useEffect(() => {
     async function init() {
@@ -156,10 +212,8 @@ function MainScreen() {
     setRefreshing(false);
   };
 
-  const displayedDuas =
-    activeTab === 'favorites'
-      ? allDuas.filter((d) => favorites.includes(d.slug))
-      : allDuas;
+  const nextPrayer = getNextPrayerInfo(prayerData?.timings);
+  const favoriteDuas = allDuas.filter((d) => favorites.includes(d.slug));
 
   return (
     <SafeAreaView
@@ -209,12 +263,12 @@ function MainScreen() {
         {isOfflineCache && (
           <View className="bg-amber-950/60 border border-amber-700 rounded-xl p-3 mb-4">
             <Text style={{ color: '#fcd34d' }} className="text-amber-300 text-xs">
-              Showing offline cached Duas while connecting to cloud server...
+              Showing offline cached data while connecting to cloud server...
             </Text>
           </View>
         )}
 
-        {/* Error Banner */}
+        {/* Error Banner (dev only or real permission issue) */}
         {error && (
           <View className="bg-red-950/70 border border-red-700 rounded-xl p-3 mb-4">
             <Text style={{ color: '#fca5a5' }} className="text-red-300 text-xs">{error}</Text>
@@ -273,40 +327,53 @@ function MainScreen() {
           )}
         </View>
 
-        {/* Quick Test / Simulate Triggers */}
-        <View className="mb-6">
-          <Text className="text-xs uppercase tracking-wider text-slate-400 font-semibold mb-2">
-            Simulate Triggers (For Testing)
-          </Text>
-          <View className="flex-row gap-2">
-            <TouchableOpacity
-              onPress={() => refreshLiveContext({ speedMph: 35 })}
-              className="flex-1 bg-slate-800 border border-slate-700 rounded-xl py-2.5 items-center"
-            >
-              <Text style={{ color: '#fcd34d' }} className="text-xs font-semibold text-amber-300">
-                Test &gt;15 mph
-              </Text>
-            </TouchableOpacity>
+        {/* Developer-Only Trigger Simulator (automatically hidden in standalone production builds) */}
+        {__DEV__ && (
+          <View className="mb-6">
+            <Text className="text-xs uppercase tracking-wider text-slate-400 font-semibold mb-2">
+              Dev Simulator (Hidden from End Users)
+            </Text>
+            <View className="flex-row gap-2">
+              <TouchableOpacity
+                onPress={() => refreshLiveContext({ simulateWeather: 'Rain' })}
+                className="flex-1 bg-slate-800 border border-slate-700 rounded-xl py-2.5 items-center"
+              >
+                <Text style={{ color: '#7dd3fc' }} className="text-xs font-semibold text-sky-300">
+                  Rain
+                </Text>
+              </TouchableOpacity>
 
-            <TouchableOpacity
-              onPress={() => refreshLiveContext({ enteredMosque: true })}
-              className="flex-1 bg-slate-800 border border-slate-700 rounded-xl py-2.5 items-center"
-            >
-              <Text style={{ color: '#6ee7b7' }} className="text-xs font-semibold text-emerald-300">
-                Test Mosque
-              </Text>
-            </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => refreshLiveContext({ speedMph: 35 })}
+                className="flex-1 bg-slate-800 border border-slate-700 rounded-xl py-2.5 items-center"
+              >
+                <Text style={{ color: '#fcd34d' }} className="text-xs font-semibold text-amber-300">
+                  &gt;15 mph
+                </Text>
+              </TouchableOpacity>
 
-            <TouchableOpacity
-              onPress={() => refreshLiveContext({ speedMph: 0, enteredMosque: false })}
-              className="flex-1 bg-slate-800 border border-slate-700 rounded-xl py-2.5 items-center"
-            >
-              <Text style={{ color: '#cbd5e1' }} className="text-xs font-semibold text-slate-300">
-                Reset Live
-              </Text>
-            </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => refreshLiveContext({ enteredMosque: true })}
+                className="flex-1 bg-slate-800 border border-slate-700 rounded-xl py-2.5 items-center"
+              >
+                <Text style={{ color: '#6ee7b7' }} className="text-xs font-semibold text-emerald-300">
+                  Mosque
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() =>
+                  refreshLiveContext({ speedMph: 0, enteredMosque: false, simulateWeather: null })
+                }
+                className="flex-1 bg-slate-800 border border-slate-700 rounded-xl py-2.5 items-center"
+              >
+                <Text style={{ color: '#cbd5e1' }} className="text-xs font-semibold text-slate-300">
+                  Reset
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
-        </View>
+        )}
 
         {/* Active Context-Triggered Duas */}
         <Text style={{ color: '#ffffff' }} className="text-lg font-bold text-white mb-3">
@@ -334,7 +401,7 @@ function MainScreen() {
           </View>
         )}
 
-        {/* Library Tabs: All Duas vs Favorites */}
+        {/* 3-Tab Switcher: All Duas | Prayer Times | Favorites */}
         <View className="flex-row gap-2 mb-4 mt-2">
           <TouchableOpacity
             onPress={() => setActiveTab('all')}
@@ -349,6 +416,22 @@ function MainScreen() {
               className="text-xs font-bold"
             >
               All Duas ({allDuas.length})
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => setActiveTab('prayers')}
+            className={`flex-1 py-2.5 rounded-xl items-center border ${
+              activeTab === 'prayers'
+                ? 'bg-sky-900/50 border-sky-500'
+                : 'bg-slate-900 border-slate-800'
+            }`}
+          >
+            <Text
+              style={{ color: activeTab === 'prayers' ? '#7dd3fc' : '#94a3b8' }}
+              className="text-xs font-bold"
+            >
+              Prayer Times
             </Text>
           </TouchableOpacity>
 
@@ -369,23 +452,94 @@ function MainScreen() {
           </TouchableOpacity>
         </View>
 
+        {/* Tab Content */}
         <View className="pb-10">
-          {displayedDuas.length > 0 ? (
-            displayedDuas.map((dua) => (
+          {activeTab === 'all' &&
+            allDuas.map((dua) => (
               <DuaCard
                 key={dua._id || dua.slug}
                 dua={dua}
                 isFavorite={favorites.includes(dua.slug)}
                 onToggleFavorite={toggleFavorite}
               />
-            ))
-          ) : (
+            ))}
+
+          {activeTab === 'prayers' && (
             <View className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-              <Text style={{ color: '#94a3b8' }} className="text-sm">
-                Tap the ☆ icon on any Dua card to save it to your Favorites.
-              </Text>
+              {prayerData?.timings ? (
+                <>
+                  <View className="flex-row justify-between items-center mb-4">
+                    <View>
+                      <Text style={{ color: '#7dd3fc' }} className="text-xs font-semibold">
+                        {prayerData.hijriDate}
+                      </Text>
+                      <Text style={{ color: '#94a3b8' }} className="text-xs mt-0.5">
+                        {prayerData.gregorianDate} · {prayerData.methodName}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {nextPrayer && (
+                    <View className="bg-emerald-950/80 border border-emerald-500 rounded-xl p-3 mb-4 flex-row justify-between items-center">
+                      <Text style={{ color: '#6ee7b7' }} className="text-sm font-bold">
+                        Next: {nextPrayer.name}
+                      </Text>
+                      <Text style={{ color: '#a7f3d0' }} className="text-xs font-semibold">
+                        in {nextPrayer.countdown}
+                      </Text>
+                    </View>
+                  )}
+
+                  {PRAYER_ORDER.map((name) => {
+                    const isNext = nextPrayer?.name === name;
+                    return (
+                      <View
+                        key={name}
+                        className={`flex-row justify-between items-center py-3 px-3 rounded-xl mb-1.5 ${
+                          isNext ? 'bg-slate-800' : 'bg-slate-950/60'
+                        }`}
+                      >
+                        <Text
+                          style={{ color: isNext ? '#6ee7b7' : '#e2e8f0' }}
+                          className="text-sm font-semibold"
+                        >
+                          {name}
+                        </Text>
+                        <Text
+                          style={{ color: isNext ? '#6ee7b7' : '#ffffff' }}
+                          className="text-sm font-bold"
+                        >
+                          {formatTo12Hour(prayerData.timings[name])}
+                        </Text>
+                      </View>
+                    );
+                  })}
+                </>
+              ) : (
+                <Text style={{ color: '#94a3b8' }} className="text-sm">
+                  Fetching live Sunni prayer times for your location...
+                </Text>
+              )}
             </View>
           )}
+
+          {activeTab === 'favorites' &&
+            (favoriteDuas.length > 0 ? (
+              favoriteDuas.map((dua) => (
+                <DuaCard
+                  key={dua._id || dua.slug}
+                  dua={dua}
+                  isFavorite={true}
+                  onToggleFavorite={toggleFavorite}
+                />
+              ))
+            ) : (
+              <View className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+                <Text style={{ color: '#94a3b8' }} className="text-sm">
+                  Tap the ☆ icon on any Dua card to save it to your Favorites.
+                </Text>
+              </View>
+            ))}
         </View>
       </ScrollView>
     </SafeAreaView>

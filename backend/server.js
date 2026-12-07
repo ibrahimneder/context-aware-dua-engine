@@ -89,6 +89,7 @@ app.post('/api/context', async (req, res) => {
     speedMph = 0,
     enteredMosque = false,
     exitedMosque = false,
+    simulateWeather = null,
   } = req.body;
 
   if (lat === undefined || lon === undefined) {
@@ -106,7 +107,7 @@ app.post('/api/context', async (req, res) => {
     });
 
     const weatherData = weatherRes.data;
-    const weatherMain = weatherData.weather?.[0]?.main || 'Clear';
+    const weatherMain = simulateWeather || weatherData.weather?.[0]?.main || 'Clear';
     const weatherDesc = weatherData.weather?.[0]?.description || '';
     const tempF = Math.round(weatherData.main?.temp || 0);
     const windMph = Math.round(weatherData.wind?.speed || 0);
@@ -177,6 +178,47 @@ app.post('/api/context', async (req, res) => {
   } catch (err) {
     console.error('Context evaluation error:', err.message);
     res.status(500).json({ error: 'Failed to evaluate context' });
+  }
+});
+// Fetch live Sunni Islamic Prayer Times & Hijri Date via AlAdhan API
+app.get('/api/prayer-times', async (req, res) => {
+  const { lat, lon, method = 2 } = req.query; // method 2 = ISNA, 3 = MWL, 4 = Umm Al-Qura
+  if (!lat || !lon) {
+    return res.status(400).json({ error: 'lat and lon are required' });
+  }
+
+  try {
+    const timestamp = Math.floor(Date.now() / 1000);
+    const response = await axios.get(`https://api.aladhan.com/v1/timings/${timestamp}`, {
+      params: {
+        latitude: lat,
+        longitude: lon,
+        method,
+      },
+      timeout: 10000,
+    });
+
+    const data = response.data?.data;
+    if (!data) {
+      return res.status(502).json({ error: 'Invalid prayer times response' });
+    }
+
+    res.json({
+      timings: {
+        Fajr: data.timings.Fajr,
+        Sunrise: data.timings.Sunrise,
+        Dhuhr: data.timings.Dhuhr,
+        Asr: data.timings.Asr,
+        Maghrib: data.timings.Maghrib,
+        Isha: data.timings.Isha,
+      },
+      hijriDate: `${data.date.hijri.day} ${data.date.hijri.month.en} ${data.date.hijri.year} AH`,
+      gregorianDate: data.date.readable,
+      methodName: data.meta?.method?.name || 'ISNA',
+    });
+  } catch (err) {
+    console.error('Prayer times error:', err.message);
+    res.status(500).json({ error: 'Failed to fetch prayer times' });
   }
 });
 
