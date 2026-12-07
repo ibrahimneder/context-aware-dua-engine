@@ -212,6 +212,12 @@ app.get('/api/prayer-times', async (req, res) => {
         Maghrib: data.timings.Maghrib,
         Isha: data.timings.Isha,
       },
+      hijri: {
+        day: Number(data.date.hijri.day),
+        monthNumber: Number(data.date.hijri.month.number),
+        monthEn: data.date.hijri.month.en,
+        year: data.date.hijri.year,
+      },
       hijriDate: `${data.date.hijri.day} ${data.date.hijri.month.en} ${data.date.hijri.year} AH`,
       gregorianDate: data.date.readable,
       methodName: data.meta?.method?.name || 'ISNA',

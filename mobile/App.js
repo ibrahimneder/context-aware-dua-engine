@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   RefreshControl,
   StatusBar,
+  Animated,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -51,12 +52,160 @@ function getNextPrayerInfo(timings) {
       const hrs = Math.floor(diff / 60);
       const mins = diff % 60;
       const countdown = hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
-      return { name, countdown };
+      return { name, countdown, time: formatTo12Hour(timings[name]) };
     }
   }
-  return { name: 'Fajr', countdown: 'Tomorrow' };
+  return { name: 'Fajr', countdown: 'Tomorrow', time: formatTo12Hour(timings.Fajr) };
 }
 
+function getSpecialIslamicDay(hijri) {
+  const isFriday = new Date().getDay() === 5;
+  const m = hijri?.monthNumber;
+  const d = hijri?.day;
+
+  if (m === 10 && d === 1) {
+    return {
+      title: 'Eid Mubarak!',
+      subtitle: 'TaqabbalAllahu minna wa minkum · Eid al-Fitr',
+    };
+  }
+  if (m === 12 && d === 10) {
+    return {
+      title: 'Eid Mubarak!',
+      subtitle: 'TaqabbalAllahu minna wa minkum · Eid al-Adha',
+    };
+  }
+  if (m === 12 && d === 9) {
+    return {
+      title: 'Day of Arafah',
+      subtitle: 'Make abundant Dua & Takbir today',
+    };
+  }
+  if (m === 12 && d >= 1 && d <= 9) {
+    return {
+      title: 'Blessed 10 Days of Dhul Hijjah',
+      subtitle: 'Increase in Dhikr, Takbir, and good deeds',
+    };
+  }
+  if (m === 9) {
+    return {
+      title: d >= 21 ? 'Last 10 Nights of Ramadan' : 'Ramadan Mubarak',
+      subtitle:
+        d >= 21
+          ? 'Seek Laylatul Qadr · "Allahumma innaka Afuwwun..."'
+          : 'May Allah accept your fasting and prayers',
+    };
+  }
+  if (m === 1 && d === 10) {
+    return {
+      title: 'Day of Ashura',
+      subtitle: 'A blessed day of fasting and gratitude',
+    };
+  }
+  if (isFriday) {
+    return {
+      title: "Jumu'ah Mubarak",
+      subtitle: 'Remember Surah Al-Kahf & Salawat upon the Prophet ﷺ',
+    };
+  }
+  return null;
+}
+function SalamGreeting() {
+  const [visible, setVisible] = useState(true);
+  const opacity = React.useRef(new Animated.Value(0)).current;
+  const translateY = React.useRef(new Animated.Value(-16)).current;
+
+  useEffect(() => {
+    Animated.sequence([
+      Animated.parallel([
+        Animated.timing(opacity, {
+          toValue: 1,
+          duration: 450,
+          useNativeDriver: true,
+        }),
+        Animated.timing(translateY, {
+          toValue: 0,
+          duration: 450,
+          useNativeDriver: true,
+        }),
+      ]),
+      Animated.delay(2600),
+      Animated.parallel([
+        Animated.timing(opacity, {
+          toValue: 0,
+          duration: 500,
+          useNativeDriver: true,
+        }),
+        Animated.timing(translateY, {
+          toValue: -16,
+          duration: 500,
+          useNativeDriver: true,
+        }),
+      ]),
+    ]).start(() => setVisible(false));
+  }, [opacity, translateY]);
+
+  if (!visible) return null;
+
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={{
+        position: 'absolute',
+        top: 56,
+        left: 18,
+        right: 18,
+        opacity,
+        transform: [{ translateY }],
+        backgroundColor: '#07241c',
+        borderColor: 'rgba(234,179,8,0.5)',
+        borderWidth: 1,
+        borderRadius: 24,
+        paddingVertical: 14,
+        paddingHorizontal: 18,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 8 },
+        shadowOpacity: 0.45,
+        shadowRadius: 16,
+        elevation: 10,
+        zIndex: 50,
+      }}
+    >
+      <Text
+        style={{
+          color: '#d1fae5',
+          writingDirection: 'rtl',
+          textAlign: 'center',
+          fontSize: 18,
+          fontWeight: '700',
+        }}
+      >
+        السَّلَامُ عَلَيْكُمْ وَرَحْمَةُ اللَّهِ وَبَرَكَاتُهُ
+      </Text>
+      <Text
+        style={{
+          color: '#fde047',
+          textAlign: 'center',
+          fontSize: 12,
+          fontWeight: '600',
+          marginTop: 4,
+        }}
+      >
+        As-salamu alaykum wa rahmatullahi wa barakatuh
+      </Text>
+      <Text
+        style={{
+          color: '#94a3b8',
+          textAlign: 'center',
+          fontSize: 11,
+          marginTop: 2,
+        }}
+      >
+        Peace, mercy, and blessings of Allah be upon you
+      </Text>
+    </Animated.View>
+  );
+}
 function MainScreen() {
   const [engineActive, setEngineActive] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -125,50 +274,56 @@ function MainScreen() {
   }, []);
 
   const fetchPrayerTimes = useCallback(async (lat, lon) => {
-  setPrayerError(null);
-  try {
-    const res = await fetch(`${API_URL}/api/prayer-times?lat=${lat}&lon=${lon}&method=2`);
-    if (res.ok) {
-      const data = await res.json();
-      if (data?.timings) {
-        setPrayerData(data);
-        await AsyncStorage.setItem(CACHE_PRAYERS_KEY, JSON.stringify(data));
-        return;
-      }
-    }
-    throw new Error('Backend prayer route unavailable');
-  } catch {
+    setPrayerError(null);
     try {
-      const ts = Math.floor(Date.now() / 1000);
-      const directRes = await fetch(
-        `https://api.aladhan.com/v1/timings/${ts}?latitude=${lat}&longitude=${lon}&method=2`
-      );
-      const json = await directRes.json();
-      const d = json?.data;
-      if (d?.timings) {
-        const formatted = {
-          timings: {
-            Fajr: d.timings.Fajr,
-            Sunrise: d.timings.Sunrise,
-            Dhuhr: d.timings.Dhuhr,
-            Asr: d.timings.Asr,
-            Maghrib: d.timings.Maghrib,
-            Isha: d.timings.Isha,
-          },
-          hijriDate: `${d.date.hijri.day} ${d.date.hijri.month.en} ${d.date.hijri.year} AH`,
-          gregorianDate: d.date.readable,
-          methodName: d.meta?.method?.name || 'ISNA',
-        };
-        setPrayerData(formatted);
-        await AsyncStorage.setItem(CACHE_PRAYERS_KEY, JSON.stringify(formatted));
-        return;
+      const res = await fetch(`${API_URL}/api/prayer-times?lat=${lat}&lon=${lon}&method=2`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.timings && data?.hijri) {
+          setPrayerData(data);
+          await AsyncStorage.setItem(CACHE_PRAYERS_KEY, JSON.stringify(data));
+          return;
+        }
       }
-      setPrayerError('Could not load prayer times.');
-    } catch (fallbackErr) {
-      setPrayerError(fallbackErr.message);
+      throw new Error('Backend prayer route unavailable');
+    } catch {
+      try {
+        const ts = Math.floor(Date.now() / 1000);
+        const directRes = await fetch(
+          `https://api.aladhan.com/v1/timings/${ts}?latitude=${lat}&longitude=${lon}&method=2`
+        );
+        const json = await directRes.json();
+        const d = json?.data;
+        if (d?.timings) {
+          const formatted = {
+            timings: {
+              Fajr: d.timings.Fajr,
+              Sunrise: d.timings.Sunrise,
+              Dhuhr: d.timings.Dhuhr,
+              Asr: d.timings.Asr,
+              Maghrib: d.timings.Maghrib,
+              Isha: d.timings.Isha,
+            },
+            hijri: {
+              day: Number(d.date.hijri.day),
+              monthNumber: Number(d.date.hijri.month.number),
+              monthEn: d.date.hijri.month.en,
+              year: d.date.hijri.year,
+            },
+            hijriDate: `${d.date.hijri.day} ${d.date.hijri.month.en} ${d.date.hijri.year} AH`,
+            gregorianDate: d.date.readable,
+            methodName: d.meta?.method?.name || 'ISNA',
+          };
+          setPrayerData(formatted);
+          await AsyncStorage.setItem(CACHE_PRAYERS_KEY, JSON.stringify(formatted));
+          return;
+        }
+        setPrayerError('Could not load prayer times.');
+      } catch (fallbackErr) {
+        setPrayerError(fallbackErr.message);
+      }
     }
-  }
-}, []);
+  }, []);
 
   const refreshLiveContext = useCallback(
     async (overrides = {}) => {
@@ -247,247 +402,210 @@ function MainScreen() {
   };
 
   const nextPrayer = getNextPrayerInfo(prayerData?.timings);
+  const specialDay = getSpecialIslamicDay(prayerData?.hijri);
   const favoriteDuas = allDuas.filter((d) => favorites.includes(d.slug));
 
   return (
     <SafeAreaView
-      style={{ flex: 1, backgroundColor: '#020617' }}
-      className="flex-1 bg-slate-950"
+      style={{ flex: 1, backgroundColor: '#050c0a' }}
+      className="flex-1"
     >
       <StatusBar barStyle="light-content" />
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 48 }}
-        className="flex-1 px-4 pt-4"
+        contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 14, paddingBottom: 48 }}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onPullRefresh} tintColor="#34d399" />
         }
       >
-        {/* Header */}
-        <View className="flex-row justify-between items-center mb-5 mt-2">
+        {/* Clean Spiritual Header */}
+        <View className="flex-row justify-between items-center mb-5 mt-1">
           <View>
-            <Text style={{ color: '#34d399' }} className="text-xs uppercase tracking-widest text-emerald-400 font-semibold">
-              Sunni Adhkar & Duas
+            <Text style={{ color: '#f8fafc' }} className="text-3xl font-bold tracking-tight">
+              Sakinah
             </Text>
-            <Text style={{ color: '#ffffff' }} className="text-2xl font-bold text-white">
-              Dua Engine
+            <Text style={{ color: '#6ee7b7' }} className="text-xs font-medium mt-0.5">
+              {prayerData?.hijriDate || 'Sunnah Duas for Every Moment'}
             </Text>
           </View>
 
           <TouchableOpacity
             onPress={toggleEngine}
-            className={`px-4 py-2 rounded-full border ${
-              engineActive
-                ? 'bg-emerald-900/50 border-emerald-500'
-                : 'bg-slate-800 border-slate-700'
-            }`}
+            style={{
+              backgroundColor: engineActive ? 'rgba(16,185,129,0.14)' : 'rgba(148,163,184,0.1)',
+              borderColor: engineActive ? 'rgba(16,185,129,0.4)' : 'rgba(148,163,184,0.2)',
+            }}
+            className="px-3.5 py-2 rounded-full border flex-row items-center gap-1.5"
           >
+            <View
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: 4,
+                backgroundColor: engineActive ? '#34d399' : '#64748b',
+              }}
+            />
             <Text
-              style={{ color: engineActive ? '#6ee7b7' : '#94a3b8' }}
-              className={`text-xs font-bold ${
-                engineActive ? 'text-emerald-300' : 'text-slate-400'
-              }`}
+              style={{ color: engineActive ? '#a7f3d0' : '#94a3b8' }}
+              className="text-xs font-semibold"
             >
-              {engineActive ? '● Engine Active' : '○ Engine Paused'}
+              {engineActive ? 'Live' : 'Paused'}
             </Text>
           </TouchableOpacity>
         </View>
+
+        {/* Special Islamic Day Banner (Jumu'ah, Ramadan, Eid, Arafah, Ashura) */}
+        {specialDay && (
+          <View
+            style={{
+              backgroundColor: '#1f1909',
+              borderColor: 'rgba(234,179,8,0.45)',
+            }}
+            className="rounded-3xl p-4 mb-4 border"
+          >
+            <Text style={{ color: '#fde047' }} className="text-base font-bold">
+              ✦ {specialDay.title}
+            </Text>
+            <Text style={{ color: '#fef08a' }} className="text-xs mt-1 opacity-85">
+              {specialDay.subtitle}
+            </Text>
+          </View>
+        )}
 
         {/* Offline / Cold-Start Notice */}
         {isOfflineCache && (
-          <View className="bg-amber-950/60 border border-amber-700 rounded-xl p-3 mb-4">
-            <Text style={{ color: '#fcd34d' }} className="text-amber-300 text-xs">
-              Showing offline cached data while connecting to cloud server...
+          <View className="bg-amber-950/50 border border-amber-700/60 rounded-2xl p-3 mb-4">
+            <Text style={{ color: '#fcd34d' }} className="text-xs">
+              Offline mode · Showing saved Duas & prayer times
             </Text>
           </View>
         )}
 
-        {/* Error Banner (dev only or real permission issue) */}
-        {error && (
-          <View className="bg-red-950/70 border border-red-700 rounded-xl p-3 mb-4">
-            <Text style={{ color: '#fca5a5' }} className="text-red-300 text-xs">{error}</Text>
+        {error && __DEV__ && (
+          <View className="bg-red-950/70 border border-red-700 rounded-2xl p-3 mb-4">
+            <Text style={{ color: '#fca5a5' }} className="text-xs">{error}</Text>
           </View>
         )}
 
-        {/* Live Context Telemetry */}
-        <View className="bg-slate-900 border border-slate-800 rounded-2xl p-4 mb-5">
-          <View className="flex-row justify-between items-center mb-3">
-            <Text style={{ color: '#e2e8f0' }} className="text-sm font-bold text-slate-200">
-              Live Context Sensors
-            </Text>
-            <TouchableOpacity onPress={() => refreshLiveContext()}>
-              <Text style={{ color: '#34d399' }} className="text-xs text-emerald-400 font-semibold">
-                Refresh
-              </Text>
-            </TouchableOpacity>
-          </View>
-
+        {/* Sleek Hero Context + Next Prayer Card */}
+        <View
+          style={{ backgroundColor: '#0b1915', borderColor: '#163028' }}
+          className="rounded-3xl p-5 mb-6 border"
+        >
           {loading && !context ? (
-            <ActivityIndicator color="#34d399" className="py-4" />
-          ) : context ? (
-            <View className="flex-row flex-wrap justify-between">
-              <View className="w-[48%] bg-slate-950 rounded-xl p-3 mb-2">
-                <Text className="text-xs text-slate-400">Weather</Text>
-                <Text style={{ color: '#ffffff' }} className="text-sm font-semibold text-white mt-1">
-                  {context.weatherMain} · {context.tempF}°F
-                </Text>
-              </View>
-
-              <View className="w-[48%] bg-slate-950 rounded-xl p-3 mb-2">
-                <Text className="text-xs text-slate-400">GPS Speed</Text>
-                <Text style={{ color: '#ffffff' }} className="text-sm font-semibold text-white mt-1">
-                  {context.speedMph} mph
-                </Text>
-              </View>
-
-              <View className="w-[48%] bg-slate-950 rounded-xl p-3">
-                <Text className="text-xs text-slate-400">Adhkar Window</Text>
-                <Text style={{ color: '#ffffff' }} className="text-sm font-semibold text-white mt-1 capitalize">
-                  {context.activeTimeWindow || 'Day / Night'}
-                </Text>
-              </View>
-
-              <View className="w-[48%] bg-slate-950 rounded-xl p-3">
-                <Text className="text-xs text-slate-400">Mosque Geofence</Text>
-                <Text style={{ color: '#ffffff' }} className="text-sm font-semibold text-white mt-1">
-                  {context.enteredMosque ? 'Inside Mosque' : 'Monitoring'}
-                </Text>
-              </View>
-            </View>
+            <ActivityIndicator color="#34d399" className="py-3" />
           ) : (
-            <Text style={{ color: '#94a3b8' }} className="text-xs text-slate-400">
-              Waiting for GPS & weather data...
-            </Text>
+            <>
+              <View className="flex-row justify-between items-center">
+                <View>
+                  <Text style={{ color: '#94a3b8' }} className="text-xs uppercase tracking-wider">
+                    Next Prayer
+                  </Text>
+                  <Text style={{ color: '#ffffff' }} className="text-2xl font-bold mt-0.5">
+                    {nextPrayer ? `${nextPrayer.name} · ${nextPrayer.time}` : 'Loading...'}
+                  </Text>
+                  {nextPrayer && (
+                    <Text style={{ color: '#34d399' }} className="text-xs font-semibold mt-0.5">
+                      in {nextPrayer.countdown}
+                    </Text>
+                  )}
+                </View>
+
+                {context && (
+                  <View className="items-end">
+                    <Text style={{ color: '#e2e8f0' }} className="text-lg font-bold">
+                      {context.tempF}°F
+                    </Text>
+                    <Text style={{ color: '#94a3b8' }} className="text-xs capitalize">
+                      {context.weatherMain}
+                    </Text>
+                  </View>
+                )}
+              </View>
+
+              {/* Subtle Context Pills */}
+              {context && (
+                <View className="flex-row flex-wrap gap-2 mt-4 pt-3 border-t border-emerald-950">
+                  <View className="bg-black/30 px-3 py-1 rounded-full">
+                    <Text style={{ color: '#a7f3d0' }} className="text-[11px]">
+                      {context.speedMph > 15
+                        ? `Traveling · ${context.speedMph} mph`
+                        : context.speedMph > 3
+                        ? `Walking · ${context.speedMph} mph`
+                        : 'Stationary'}
+                    </Text>
+                  </View>
+
+                  {context.activeTimeWindow && (
+                    <View className="bg-black/30 px-3 py-1 rounded-full">
+                      <Text style={{ color: '#d8b4fe' }} className="text-[11px] capitalize">
+                        {context.activeTimeWindow} Adhkar Time
+                      </Text>
+                    </View>
+                  )}
+
+                  <View className="bg-black/30 px-3 py-1 rounded-full">
+                    <Text style={{ color: '#94a3b8' }} className="text-[11px]">
+                      {context.enteredMosque ? 'At Masjid' : 'Masjid Detection On'}
+                    </Text>
+                  </View>
+                </View>
+              )}
+            </>
           )}
         </View>
 
-        {/* Developer-Only Trigger Simulator (automatically hidden in standalone production builds) */}
-        {__DEV__ && (
-          <View className="mb-6">
-            <Text className="text-xs uppercase tracking-wider text-slate-400 font-semibold mb-2">
-              Dev Simulator (Hidden from End Users)
+        {/* Recommended Now (Triggered Duas) */}
+        {triggeredDuas.length > 0 && (
+          <View className="mb-3">
+            <Text style={{ color: '#a7f3d0' }} className="text-xs uppercase tracking-widest font-bold mb-3">
+              Recommended For This Moment
             </Text>
-            <View className="flex-row gap-2">
-              <TouchableOpacity
-                onPress={() => refreshLiveContext({ simulateWeather: 'Rain' })}
-                className="flex-1 bg-slate-800 border border-slate-700 rounded-xl py-2.5 items-center"
-              >
-                <Text style={{ color: '#7dd3fc' }} className="text-xs font-semibold text-sky-300">
-                  Rain
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => refreshLiveContext({ speedMph: 35 })}
-                className="flex-1 bg-slate-800 border border-slate-700 rounded-xl py-2.5 items-center"
-              >
-                <Text style={{ color: '#fcd34d' }} className="text-xs font-semibold text-amber-300">
-                  &gt;15 mph
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => refreshLiveContext({ enteredMosque: true })}
-                className="flex-1 bg-slate-800 border border-slate-700 rounded-xl py-2.5 items-center"
-              >
-                <Text style={{ color: '#6ee7b7' }} className="text-xs font-semibold text-emerald-300">
-                  Mosque
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() =>
-                  refreshLiveContext({ speedMph: 0, enteredMosque: false, simulateWeather: null })
-                }
-                className="flex-1 bg-slate-800 border border-slate-700 rounded-xl py-2.5 items-center"
-              >
-                <Text style={{ color: '#cbd5e1' }} className="text-xs font-semibold text-slate-300">
-                  Reset
-                </Text>
-              </TouchableOpacity>
-            </View>
+            {triggeredDuas.map((dua) => (
+              <DuaCard
+                key={dua._id || dua.slug}
+                dua={dua}
+                highlighted
+                isFavorite={favorites.includes(dua.slug)}
+                onToggleFavorite={toggleFavorite}
+              />
+            ))}
           </View>
         )}
 
-        {/* Active Context-Triggered Duas */}
-        <Text style={{ color: '#ffffff' }} className="text-lg font-bold text-white mb-3">
-          Active Context Duas
-        </Text>
-        {triggeredDuas.length > 0 ? (
-          triggeredDuas.map((dua) => (
-            <DuaCard
-              key={dua._id || dua.slug}
-              dua={dua}
-              highlighted
-              isFavorite={favorites.includes(dua.slug)}
-              onToggleFavorite={toggleFavorite}
-            />
-          ))
-        ) : (
-          <View className="bg-slate-900 border border-slate-800 rounded-2xl p-5 mb-6">
-            <Text style={{ color: '#cbd5e1' }} className="text-slate-300 text-sm font-medium">
-              No context trigger active right now.
-            </Text>
-            <Text style={{ color: '#64748b' }} className="text-slate-500 text-xs mt-1">
-              Duas appear here automatically when it rains, you travel above 15 mph, enter a
-              mosque, or reach sunrise/sunset.
-            </Text>
-          </View>
-        )}
-
-        {/* 3-Tab Switcher: All Duas | Prayer Times | Favorites */}
-        <View className="flex-row gap-2 mb-4 mt-2">
-          <TouchableOpacity
-            onPress={() => setActiveTab('all')}
-            className={`flex-1 py-2.5 rounded-xl items-center border ${
-              activeTab === 'all'
-                ? 'bg-emerald-900/50 border-emerald-500'
-                : 'bg-slate-900 border-slate-800'
-            }`}
-          >
-            <Text
-              style={{ color: activeTab === 'all' ? '#6ee7b7' : '#94a3b8' }}
-              className="text-xs font-bold"
-            >
-              All Duas ({allDuas.length})
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() => setActiveTab('prayers')}
-            className={`flex-1 py-2.5 rounded-xl items-center border ${
-              activeTab === 'prayers'
-                ? 'bg-sky-900/50 border-sky-500'
-                : 'bg-slate-900 border-slate-800'
-            }`}
-          >
-            <Text
-              style={{ color: activeTab === 'prayers' ? '#7dd3fc' : '#94a3b8' }}
-              className="text-xs font-bold"
-            >
-              Prayer Times
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() => setActiveTab('favorites')}
-            className={`flex-1 py-2.5 rounded-xl items-center border ${
-              activeTab === 'favorites'
-                ? 'bg-amber-900/40 border-amber-500'
-                : 'bg-slate-900 border-slate-800'
-            }`}
-          >
-            <Text
-              style={{ color: activeTab === 'favorites' ? '#fcd34d' : '#94a3b8' }}
-              className="text-xs font-bold"
-            >
-              ★ Favorites ({favorites.length})
-            </Text>
-          </TouchableOpacity>
+        {/* Segmented Control Tabs: Duas | Prayer Times | Saved */}
+        <View
+          style={{ backgroundColor: '#0b1512', borderColor: '#162923' }}
+          className="flex-row p-1.5 rounded-2xl border mb-5 mt-1"
+        >
+          {[
+            { id: 'all', label: `Duas (${allDuas.length})` },
+            { id: 'prayers', label: 'Prayer Times' },
+            { id: 'favorites', label: `Saved (${favorites.length})` },
+          ].map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <TouchableOpacity
+                key={tab.id}
+                onPress={() => setActiveTab(tab.id)}
+                style={{
+                  backgroundColor: active ? '#132a22' : 'transparent',
+                }}
+                className="flex-1 py-2.5 rounded-xl items-center"
+              >
+                <Text
+                  style={{ color: active ? '#6ee7b7' : '#94a3b8' }}
+                  className="text-xs font-bold"
+                >
+                  {tab.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
         </View>
 
         {/* Tab Content */}
-        <View className="pb-10">
+        <View className="pb-6">
           {activeTab === 'all' &&
             allDuas.map((dua) => (
               <DuaCard
@@ -499,48 +617,47 @@ function MainScreen() {
             ))}
 
           {activeTab === 'prayers' && (
-            <View className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+            <View
+              style={{ backgroundColor: '#0b1512', borderColor: '#162923' }}
+              className="rounded-3xl p-5 border"
+            >
               {prayerData?.timings ? (
                 <>
-                  <View className="flex-row justify-between items-center mb-4">
-                    <View>
-                      <Text style={{ color: '#7dd3fc' }} className="text-xs font-semibold">
-                        {prayerData.hijriDate}
-                      </Text>
-                      <Text style={{ color: '#94a3b8' }} className="text-xs mt-0.5">
-                        {prayerData.gregorianDate} · {prayerData.methodName}
-                      </Text>
-                    </View>
+                  <View className="mb-4">
+                    <Text style={{ color: '#6ee7b7' }} className="text-sm font-bold">
+                      {prayerData.hijriDate}
+                    </Text>
+                    <Text style={{ color: '#64748b' }} className="text-xs mt-0.5">
+                      {prayerData.gregorianDate} · {prayerData.methodName}
+                    </Text>
                   </View>
-
-                  {nextPrayer && (
-                    <View className="bg-emerald-950/80 border border-emerald-500 rounded-xl p-3 mb-4 flex-row justify-between items-center">
-                      <Text style={{ color: '#6ee7b7' }} className="text-sm font-bold">
-                        Next: {nextPrayer.name}
-                      </Text>
-                      <Text style={{ color: '#a7f3d0' }} className="text-xs font-semibold">
-                        in {nextPrayer.countdown}
-                      </Text>
-                    </View>
-                  )}
 
                   {PRAYER_ORDER.map((name) => {
                     const isNext = nextPrayer?.name === name;
                     return (
                       <View
                         key={name}
-                        className={`flex-row justify-between items-center py-3 px-3 rounded-xl mb-1.5 ${
-                          isNext ? 'bg-slate-800' : 'bg-slate-950/60'
-                        }`}
+                        style={{
+                          backgroundColor: isNext ? '#0f2b22' : 'rgba(255,255,255,0.02)',
+                          borderColor: isNext ? 'rgba(16,185,129,0.4)' : 'transparent',
+                        }}
+                        className="flex-row justify-between items-center py-3.5 px-4 rounded-2xl mb-2 border"
                       >
+                        <View className="flex-row items-center gap-2">
+                          <Text
+                            style={{ color: isNext ? '#6ee7b7' : '#e2e8f0' }}
+                            className="text-sm font-semibold"
+                          >
+                            {name}
+                          </Text>
+                          {isNext && (
+                            <Text style={{ color: '#34d399' }} className="text-[11px] font-medium">
+                              · in {nextPrayer.countdown}
+                            </Text>
+                          )}
+                        </View>
                         <Text
-                          style={{ color: isNext ? '#6ee7b7' : '#e2e8f0' }}
-                          className="text-sm font-semibold"
-                        >
-                          {name}
-                        </Text>
-                        <Text
-                          style={{ color: isNext ? '#6ee7b7' : '#ffffff' }}
+                          style={{ color: isNext ? '#a7f3d0' : '#ffffff' }}
                           className="text-sm font-bold"
                         >
                           {formatTo12Hour(prayerData.timings[name])}
@@ -551,17 +668,17 @@ function MainScreen() {
                 </>
               ) : (
                 <View>
-                      <Text style={{ color: '#94a3b8' }} className="text-sm mb-3">
-                          {prayerError || 'Loading live Sunni prayer times for your location...'}
-                      </Text>
-                      <TouchableOpacity
+                  <Text style={{ color: '#94a3b8' }} className="text-sm mb-3">
+                    {prayerError || 'Loading live Sunni prayer times for your location...'}
+                  </Text>
+                  <TouchableOpacity
                     onPress={() => refreshLiveContext()}
-                    className="bg-sky-900/50 border border-sky-500 rounded-xl py-2.5 items-center"
-  >
-                    <Text style={{ color: '#7dd3fc' }} className="text-xs font-bold">
-                     Retry Prayer Times
-                      </Text>
-                </TouchableOpacity>
+                    className="bg-emerald-900/50 border border-emerald-500 rounded-xl py-2.5 items-center"
+                  >
+                    <Text style={{ color: '#6ee7b7' }} className="text-xs font-bold">
+                      Retry Prayer Times
+                    </Text>
+                  </TouchableOpacity>
                 </View>
               )}
             </View>
@@ -578,14 +695,61 @@ function MainScreen() {
                 />
               ))
             ) : (
-              <View className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-                <Text style={{ color: '#94a3b8' }} className="text-sm">
-                  Tap the ☆ icon on any Dua card to save it to your Favorites.
+              <View
+                style={{ backgroundColor: '#0b1512', borderColor: '#162923' }}
+                className="rounded-3xl p-6 border items-center"
+              >
+                <Text style={{ color: '#cbd5e1' }} className="text-sm font-medium mb-1">
+                  No saved Duas yet
+                </Text>
+                <Text style={{ color: '#64748b' }} className="text-xs text-center">
+                  Tap the ☆ icon on any Dua card to keep it handy here.
                 </Text>
               </View>
             ))}
         </View>
+
+        {/* Dev Simulator tucked at bottom — automatically stripped from EAS production builds */}
+        {__DEV__ && (
+          <View className="mt-4 pt-4 border-t border-slate-900">
+            <Text className="text-[11px] uppercase tracking-wider text-slate-500 font-semibold mb-2">
+              Dev Simulator (Stripped in Production Build)
+            </Text>
+            <View className="flex-row gap-2">
+              <TouchableOpacity
+                onPress={() => refreshLiveContext({ simulateWeather: 'Rain' })}
+                className="flex-1 bg-slate-900 border border-slate-800 rounded-xl py-2.5 items-center"
+              >
+                <Text style={{ color: '#7dd3fc' }} className="text-xs font-semibold">Rain</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => refreshLiveContext({ speedMph: 35 })}
+                className="flex-1 bg-slate-900 border border-slate-800 rounded-xl py-2.5 items-center"
+              >
+                <Text style={{ color: '#fcd34d' }} className="text-xs font-semibold">&gt;15 mph</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => refreshLiveContext({ enteredMosque: true })}
+                className="flex-1 bg-slate-900 border border-slate-800 rounded-xl py-2.5 items-center"
+              >
+                <Text style={{ color: '#6ee7b7' }} className="text-xs font-semibold">Mosque</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() =>
+                  refreshLiveContext({ speedMph: 0, enteredMosque: false, simulateWeather: null })
+                }
+                className="flex-1 bg-slate-900 border border-slate-800 rounded-xl py-2.5 items-center"
+              >
+                <Text style={{ color: '#cbd5e1' }} className="text-xs font-semibold">Reset</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
       </ScrollView>
+            <SalamGreeting />
     </SafeAreaView>
   );
 }
