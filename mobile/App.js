@@ -10,6 +10,7 @@ import {
   StatusBar,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import DuaCard from './src/components/DuaCard';
 import {
@@ -19,28 +20,70 @@ import {
 } from './src/tasks/contextTracker';
 
 const API_URL = process.env.EXPO_PUBLIC_API_URL;
+const CACHE_DUAS_KEY = '@dua_engine_cached_duas';
+const FAVORITES_KEY = '@dua_engine_favorites';
 
 function MainScreen() {
   const [engineActive, setEngineActive] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
+  const [isOfflineCache, setIsOfflineCache] = useState(false);
 
   const [context, setContext] = useState(null);
   const [triggeredDuas, setTriggeredDuas] = useState([]);
   const [allDuas, setAllDuas] = useState([]);
+  const [favorites, setFavorites] = useState([]);
+  const [activeTab, setActiveTab] = useState('all'); // 'all' | 'favorites'
 
-  useEffect(() => {
-    console.log('Dua Engine App Mounted! API_URL =', API_URL);
+  // Load cached Duas & Favorites immediately on startup
+  const loadLocalStorage = useCallback(async () => {
+    try {
+      const [cachedJson, favJson] = await Promise.all([
+        AsyncStorage.getItem(CACHE_DUAS_KEY),
+        AsyncStorage.getItem(FAVORITES_KEY),
+      ]);
+      if (cachedJson) {
+        const parsed = JSON.parse(cachedJson);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setAllDuas(parsed);
+          setIsOfflineCache(true);
+        }
+      }
+      if (favJson) {
+        const parsedFavs = JSON.parse(favJson);
+        if (Array.isArray(parsedFavs)) {
+          setFavorites(parsedFavs);
+        }
+      }
+    } catch (err) {
+      console.warn('Could not read local cache:', err.message);
+    }
   }, []);
+
+  const toggleFavorite = async (slug) => {
+    const updated = favorites.includes(slug)
+      ? favorites.filter((s) => s !== slug)
+      : [...favorites, slug];
+    setFavorites(updated);
+    try {
+      await AsyncStorage.setItem(FAVORITES_KEY, JSON.stringify(updated));
+    } catch (err) {
+      console.warn('Could not save favorite:', err.message);
+    }
+  };
 
   const fetchAllDuas = useCallback(async () => {
     try {
       const res = await fetch(`${API_URL}/api/duas`);
       const data = await res.json();
-      setAllDuas(Array.isArray(data) ? data : []);
+      if (Array.isArray(data) && data.length > 0) {
+        setAllDuas(data);
+        setIsOfflineCache(false);
+        await AsyncStorage.setItem(CACHE_DUAS_KEY, JSON.stringify(data));
+      }
     } catch (err) {
-      console.warn('Could not load Dua library:', err.message);
+      console.warn('Using cached Duas (offline or waking up):', err.message);
     }
   }, []);
 
@@ -67,6 +110,7 @@ function MainScreen() {
 
       setContext(data.context);
       setTriggeredDuas(data.triggeredDuas || []);
+      setIsOfflineCache(false);
     } catch (err) {
       setError(err.message);
     }
@@ -75,6 +119,7 @@ function MainScreen() {
   useEffect(() => {
     async function init() {
       setLoading(true);
+      await loadLocalStorage();
       await fetchAllDuas();
       try {
         await startContextEngine();
@@ -87,7 +132,7 @@ function MainScreen() {
       }
     }
     init();
-  }, [fetchAllDuas, refreshLiveContext]);
+  }, [loadLocalStorage, fetchAllDuas, refreshLiveContext]);
 
   const toggleEngine = async () => {
     if (engineActive) {
@@ -110,6 +155,11 @@ function MainScreen() {
     await fetchAllDuas();
     setRefreshing(false);
   };
+
+  const displayedDuas =
+    activeTab === 'favorites'
+      ? allDuas.filter((d) => favorites.includes(d.slug))
+      : allDuas;
 
   return (
     <SafeAreaView
@@ -155,6 +205,15 @@ function MainScreen() {
           </TouchableOpacity>
         </View>
 
+        {/* Offline / Cold-Start Notice */}
+        {isOfflineCache && (
+          <View className="bg-amber-950/60 border border-amber-700 rounded-xl p-3 mb-4">
+            <Text style={{ color: '#fcd34d' }} className="text-amber-300 text-xs">
+              Showing offline cached Duas while connecting to cloud server...
+            </Text>
+          </View>
+        )}
+
         {/* Error Banner */}
         {error && (
           <View className="bg-red-950/70 border border-red-700 rounded-xl p-3 mb-4">
@@ -175,7 +234,7 @@ function MainScreen() {
             </TouchableOpacity>
           </View>
 
-          {loading ? (
+          {loading && !context ? (
             <ActivityIndicator color="#34d399" className="py-4" />
           ) : context ? (
             <View className="flex-row flex-wrap justify-between">
@@ -254,7 +313,15 @@ function MainScreen() {
           Active Context Duas
         </Text>
         {triggeredDuas.length > 0 ? (
-          triggeredDuas.map((dua) => <DuaCard key={dua._id} dua={dua} highlighted />)
+          triggeredDuas.map((dua) => (
+            <DuaCard
+              key={dua._id || dua.slug}
+              dua={dua}
+              highlighted
+              isFavorite={favorites.includes(dua.slug)}
+              onToggleFavorite={toggleFavorite}
+            />
+          ))
         ) : (
           <View className="bg-slate-900 border border-slate-800 rounded-2xl p-5 mb-6">
             <Text style={{ color: '#cbd5e1' }} className="text-slate-300 text-sm font-medium">
@@ -267,14 +334,58 @@ function MainScreen() {
           </View>
         )}
 
-        {/* Full Sunni Dua Library */}
-        <Text style={{ color: '#ffffff' }} className="text-lg font-bold text-white mb-3 mt-2">
-          All Context Duas
-        </Text>
+        {/* Library Tabs: All Duas vs Favorites */}
+        <View className="flex-row gap-2 mb-4 mt-2">
+          <TouchableOpacity
+            onPress={() => setActiveTab('all')}
+            className={`flex-1 py-2.5 rounded-xl items-center border ${
+              activeTab === 'all'
+                ? 'bg-emerald-900/50 border-emerald-500'
+                : 'bg-slate-900 border-slate-800'
+            }`}
+          >
+            <Text
+              style={{ color: activeTab === 'all' ? '#6ee7b7' : '#94a3b8' }}
+              className="text-xs font-bold"
+            >
+              All Duas ({allDuas.length})
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => setActiveTab('favorites')}
+            className={`flex-1 py-2.5 rounded-xl items-center border ${
+              activeTab === 'favorites'
+                ? 'bg-amber-900/40 border-amber-500'
+                : 'bg-slate-900 border-slate-800'
+            }`}
+          >
+            <Text
+              style={{ color: activeTab === 'favorites' ? '#fcd34d' : '#94a3b8' }}
+              className="text-xs font-bold"
+            >
+              ★ Favorites ({favorites.length})
+            </Text>
+          </TouchableOpacity>
+        </View>
+
         <View className="pb-10">
-          {allDuas.map((dua) => (
-            <DuaCard key={dua._id} dua={dua} />
-          ))}
+          {displayedDuas.length > 0 ? (
+            displayedDuas.map((dua) => (
+              <DuaCard
+                key={dua._id || dua.slug}
+                dua={dua}
+                isFavorite={favorites.includes(dua.slug)}
+                onToggleFavorite={toggleFavorite}
+              />
+            ))
+          ) : (
+            <View className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+              <Text style={{ color: '#94a3b8' }} className="text-sm">
+                Tap the ☆ icon on any Dua card to save it to your Favorites.
+              </Text>
+            </View>
+          )}
         </View>
       </ScrollView>
     </SafeAreaView>
