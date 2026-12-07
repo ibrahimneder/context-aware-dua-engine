@@ -212,3 +212,72 @@ export async function stopContextEngine() {
     // Ignore when background tasks aren't active in Expo Go
   }
 }
+
+const DAILY_PRAYERS = [
+  { key: 'Fajr', arabic: 'الفجر' },
+  { key: 'Dhuhr', arabic: 'الظهر' },
+  { key: 'Asr', arabic: 'العصر' },
+  { key: 'Maghrib', arabic: 'المغرب' },
+  { key: 'Isha', arabic: 'العشاء' },
+];
+
+export async function cancelDailyPrayerNotifications() {
+  try {
+    const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+    for (const item of scheduled) {
+      if (item.content?.data?.type === 'prayer-alert') {
+        await Notifications.cancelScheduledNotificationAsync(item.identifier);
+      }
+    }
+  } catch (err) {
+    console.warn('Could not cancel prayer notifications:', err.message);
+  }
+}
+
+export async function scheduleDailyPrayerNotifications(timings) {
+  if (!timings) return 0;
+
+  const { status } = await Notifications.requestPermissionsAsync();
+  if (status !== 'granted') {
+    throw new Error('Notification permission is required for Prayer Alerts.');
+  }
+
+  // Clear old prayer alerts first so we never duplicate
+  await cancelDailyPrayerNotifications();
+
+  const now = new Date();
+  let scheduledCount = 0;
+
+  for (const prayer of DAILY_PRAYERS) {
+    const rawTime = timings[prayer.key];
+    if (!rawTime) continue;
+
+    const clean = rawTime.split(' ')[0];
+    const [hours, minutes] = clean.split(':').map(Number);
+    if (isNaN(hours) || isNaN(minutes)) continue;
+
+    const triggerDate = new Date();
+    triggerDate.setHours(hours, minutes, 0, 0);
+
+    // If today's prayer time already passed, schedule for tomorrow
+    if (triggerDate <= now) {
+      triggerDate.setDate(triggerDate.getDate() + 1);
+    }
+
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: `🕌 ${prayer.key} (${prayer.arabic})`,
+        body: `It is now time for ${prayer.key} prayer.`,
+        sound: true,
+        data: { type: 'prayer-alert', prayer: prayer.key },
+      },
+      trigger: {
+        type: 'date',
+        date: triggerDate,
+      },
+    });
+    scheduledCount += 1;
+  }
+
+  return scheduledCount;
+}

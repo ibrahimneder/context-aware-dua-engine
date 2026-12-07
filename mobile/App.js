@@ -10,6 +10,7 @@ import {
   StatusBar,
   Animated,
   Image,
+  Switch,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -19,12 +20,15 @@ import {
   startContextEngine,
   stopContextEngine,
   evaluateContext,
+  scheduleDailyPrayerNotifications,
+  cancelDailyPrayerNotifications,
 } from './src/tasks/contextTracker';
 
 const API_URL = process.env.EXPO_PUBLIC_API_URL;
 const CACHE_DUAS_KEY = '@dua_engine_cached_duas';
 const CACHE_PRAYERS_KEY = '@dua_engine_cached_prayers';
 const FAVORITES_KEY = '@dua_engine_favorites';
+const PRAYER_ALERTS_KEY = '@dua_engine_prayer_alerts';
 
 const PRAYER_ORDER = ['Fajr', 'Sunrise', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
 
@@ -223,14 +227,16 @@ function MainScreen() {
   const [prayerData, setPrayerData] = useState(null);
   const [prayerError, setPrayerError] = useState(null);
   const [activeTab, setActiveTab] = useState('all'); // 'all' | 'prayers' | 'favorites'
+  const [prayerAlertsEnabled, setPrayerAlertsEnabled] = useState(true);
 
   const loadLocalStorage = useCallback(async () => {
     try {
-      const [cachedJson, favJson, prayersJson] = await Promise.all([
-        AsyncStorage.getItem(CACHE_DUAS_KEY),
-        AsyncStorage.getItem(FAVORITES_KEY),
-        AsyncStorage.getItem(CACHE_PRAYERS_KEY),
-      ]);
+      const [cachedJson, favJson, prayersJson, alertsVal] = await Promise.all([
+          AsyncStorage.getItem(CACHE_DUAS_KEY),
+          AsyncStorage.getItem(FAVORITES_KEY),
+          AsyncStorage.getItem(CACHE_PRAYERS_KEY),
+          AsyncStorage.getItem(PRAYER_ALERTS_KEY),
+        ]);
       if (cachedJson) {
         const parsed = JSON.parse(cachedJson);
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -244,6 +250,9 @@ function MainScreen() {
       }
       if (prayersJson) {
         setPrayerData(JSON.parse(prayersJson));
+      }
+      if (alertsVal !== null) {
+        setPrayerAlertsEnabled(alertsVal === 'true');
       }
     } catch (err) {
       console.warn('Could not read local cache:', err.message);
@@ -381,7 +390,27 @@ function MainScreen() {
     }
     init();
   }, [loadLocalStorage, fetchAllDuas, refreshLiveContext]);
+    useEffect(() => {
+  if (prayerData?.timings && prayerAlertsEnabled) {
+    scheduleDailyPrayerNotifications(prayerData.timings).catch((err) =>
+      console.warn('Prayer alert sync skipped:', err.message)
+    );
+  }
+}, [prayerData, prayerAlertsEnabled]);
 
+const togglePrayerAlerts = async (value) => {
+  setPrayerAlertsEnabled(value);
+  await AsyncStorage.setItem(PRAYER_ALERTS_KEY, String(value));
+  if (value && prayerData?.timings) {
+    try {
+      await scheduleDailyPrayerNotifications(prayerData.timings);
+    } catch (err) {
+      setError(err.message);
+    }
+  } else {
+    await cancelDailyPrayerNotifications();
+  }
+};
   const toggleEngine = async () => {
     if (engineActive) {
       await stopContextEngine();
@@ -655,7 +684,29 @@ function MainScreen() {
                       {prayerData.gregorianDate} · {prayerData.methodName}
                     </Text>
                   </View>
-
+                    {/* 5 Daily Prayer Notifications Toggle */}
+               <View
+                 style={{
+                   backgroundColor: 'rgba(16,185,129,0.08)',
+                   borderColor: 'rgba(16,185,129,0.25)',
+                 }}
+                 className="flex-row justify-between items-center p-3.5 rounded-2xl border mb-4"
+               >
+                 <View style={{ flex: 1, paddingRight: 10 }}>
+                   <Text style={{ color: '#f8fafc' }} className="text-sm font-semibold">
+                     Prayer Time Alerts
+                   </Text>
+                   <Text style={{ color: '#94a3b8' }} className="text-[11px] mt-0.5">
+                     Notify for Fajr, Dhuhr, Asr, Maghrib &amp; Isha
+                   </Text>
+                 </View>
+                 <Switch
+                   value={prayerAlertsEnabled}
+                   onValueChange={togglePrayerAlerts}
+                   trackColor={{ false: '#334155', true: '#059669' }}
+                   thumbColor={prayerAlertsEnabled ? '#a7f3d0' : '#94a3b8'}
+                 />
+               </View>
                   {PRAYER_ORDER.map((name) => {
                     const isNext = nextPrayer?.name === name;
                     return (
