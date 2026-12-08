@@ -1,6 +1,8 @@
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import * as Notifications from 'expo-notifications';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { DUA_AR_META, LANG_KEY } from '../i18n/translations';
 
 export const BACKGROUND_LOCATION_TASK = 'DUA_BACKGROUND_LOCATION_TASK';
 export const MOSQUE_GEOFENCE_TASK = 'DUA_MOSQUE_GEOFENCE_TASK';
@@ -19,6 +21,15 @@ Notifications.setNotificationHandler({
   }),
 });
 
+async function getSavedLanguage() {
+  try {
+    const lang = await AsyncStorage.getItem(LANG_KEY);
+    return lang === 'ar' ? 'ar' : 'en';
+  } catch {
+    return 'en';
+  }
+}
+
 async function sendDuaNotification(dua) {
   const now = Date.now();
   const cooldownMs = 15 * 60 * 1000;
@@ -28,11 +39,16 @@ async function sendDuaNotification(dua) {
   }
 
   lastNotified[dua.slug] = now;
+  const lang = await getSavedLanguage();
+  const arMeta = DUA_AR_META[dua.slug];
+
+  const title = lang === 'ar' ? `📿 ${arMeta?.title || dua.title}` : `📿 ${dua.title}`;
+  const body = lang === 'ar' ? dua.arabic : `${dua.arabic}\n${dua.transliteration}`;
 
   await Notifications.scheduleNotificationAsync({
     content: {
-      title: `📿 ${dua.title}`,
-      body: `${dua.arabic}\n${dua.transliteration}`,
+      title,
+      body,
       data: { dua },
     },
     trigger: null,
@@ -71,7 +87,6 @@ export async function evaluateContext({
   return response.json();
 }
 
-// Background Location Task (used in Dev/Production builds)
 TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }) => {
   if (error || !data?.locations?.length) return;
   const latest = data.locations[0];
@@ -88,7 +103,6 @@ TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }) => {
   }
 });
 
-// Mosque Geofence Task (Enter & Exit)
 TaskManager.defineTask(MOSQUE_GEOFENCE_TASK, async ({ data: { eventType, region }, error }) => {
   if (error) return;
 
@@ -132,13 +146,12 @@ export async function startContextEngine() {
     accuracy: Location.Accuracy.Balanced,
   });
 
-  // Start live foreground GPS watcher (works in Expo Go on iOS & Android)
   if (!foregroundSubscription) {
     foregroundSubscription = await Location.watchPositionAsync(
       {
         accuracy: Location.Accuracy.Balanced,
-        timeInterval: 30000, // every 30s
-        distanceInterval: 25, // or every 25m
+        timeInterval: 30000,
+        distanceInterval: 25,
       },
       async (loc) => {
         const speedMph = loc.coords.speed && loc.coords.speed > 0 ? loc.coords.speed * 2.23694 : 0;
@@ -158,7 +171,6 @@ export async function startContextEngine() {
     );
   }
 
-  // Try background location + mosque geofencing (silently skipped if Expo Go on iOS blocks background)
   try {
     const { status: bgStatus } = await Location.requestBackgroundPermissionsAsync();
     if (bgStatus === 'granted') {
@@ -180,7 +192,7 @@ export async function startContextEngine() {
           timeInterval: 60000,
           distanceInterval: 50,
           foregroundService: {
-            notificationTitle: 'Context-Aware Dua Engine',
+            notificationTitle: 'DhikrWay | طريق الذكر',
             notificationBody: 'Monitoring weather, speed & nearby mosques.',
           },
         });
@@ -234,7 +246,7 @@ export async function cancelDailyPrayerNotifications() {
   }
 }
 
-export async function scheduleDailyPrayerNotifications(timings) {
+export async function scheduleDailyPrayerNotifications(timings, langOverride) {
   if (!timings) return 0;
 
   const { status } = await Notifications.requestPermissionsAsync();
@@ -242,9 +254,9 @@ export async function scheduleDailyPrayerNotifications(timings) {
     throw new Error('Notification permission is required for Prayer Alerts.');
   }
 
-  // Clear old prayer alerts first so we never duplicate
   await cancelDailyPrayerNotifications();
 
+  const lang = langOverride || (await getSavedLanguage());
   const now = new Date();
   let scheduledCount = 0;
 
@@ -259,15 +271,23 @@ export async function scheduleDailyPrayerNotifications(timings) {
     const triggerDate = new Date();
     triggerDate.setHours(hours, minutes, 0, 0);
 
-    // If today's prayer time already passed, schedule for tomorrow
     if (triggerDate <= now) {
       triggerDate.setDate(triggerDate.getDate() + 1);
     }
 
+    const title =
+      lang === 'ar'
+        ? `🕌 حان وقت صلاة ${prayer.arabic}`
+        : `🕌 ${prayer.key} (${prayer.arabic})`;
+    const body =
+      lang === 'ar'
+        ? `حي على الصلاة — دخل الآن وقت صلاة ${prayer.arabic}.`
+        : `It is now time for ${prayer.key} prayer.`;
+
     await Notifications.scheduleNotificationAsync({
       content: {
-        title: `🕌 ${prayer.key} (${prayer.arabic})`,
-        body: `It is now time for ${prayer.key} prayer.`,
+        title,
+        body,
         sound: true,
         data: { type: 'prayer-alert', prayer: prayer.key },
       },

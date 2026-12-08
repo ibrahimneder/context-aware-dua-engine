@@ -17,6 +17,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import DuaCard from './src/components/DuaCard';
 import {
+  LANG_KEY,
+  UI_TEXT,
+  PRAYER_LABELS,
+  WEATHER_AR,
+} from './src/i18n/translations';
+import {
   startContextEngine,
   stopContextEngine,
   evaluateContext,
@@ -32,17 +38,18 @@ const PRAYER_ALERTS_KEY = '@dua_engine_prayer_alerts';
 
 const PRAYER_ORDER = ['Fajr', 'Sunrise', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
 
-function formatTo12Hour(timeStr) {
+function formatTo12Hour(timeStr, lang = 'en') {
   if (!timeStr) return '--:--';
   const clean = timeStr.split(' ')[0];
   const [hourStr, minStr] = clean.split(':');
   let hour = parseInt(hourStr, 10);
-  const ampm = hour >= 12 ? 'PM' : 'AM';
+  const ampm =
+    lang === 'ar' ? (hour >= 12 ? 'م' : 'ص') : hour >= 12 ? 'PM' : 'AM';
   hour = hour % 12 || 12;
   return `${hour}:${minStr} ${ampm}`;
 }
 
-function getNextPrayerInfo(timings) {
+function getNextPrayerInfo(timings, lang = 'en') {
   if (!timings) return null;
   const now = new Date();
   const nowMins = now.getHours() * 60 + now.getMinutes();
@@ -56,61 +63,92 @@ function getNextPrayerInfo(timings) {
       const diff = prayerMins - nowMins;
       const hrs = Math.floor(diff / 60);
       const mins = diff % 60;
-      const countdown = hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
-      return { name, countdown, time: formatTo12Hour(timings[name]) };
+      const countdown =
+        lang === 'ar'
+          ? hrs > 0
+            ? `${hrs} س ${mins} د`
+            : `${mins} د`
+          : hrs > 0
+          ? `${hrs}h ${mins}m`
+          : `${mins}m`;
+      return { name, countdown, time: formatTo12Hour(timings[name], lang) };
     }
   }
-  return { name: 'Fajr', countdown: 'Tomorrow', time: formatTo12Hour(timings.Fajr) };
+  return {
+    name: 'Fajr',
+    countdown: UI_TEXT[lang].tomorrow,
+    time: formatTo12Hour(timings.Fajr, lang),
+  };
 }
 
-function getSpecialIslamicDay(hijri) {
+function getSpecialIslamicDay(hijri, lang = 'en') {
   const isFriday = new Date().getDay() === 5;
   const m = hijri?.monthNumber;
   const d = hijri?.day;
+  const isAr = lang === 'ar';
 
   if (m === 10 && d === 1) {
     return {
-      title: 'Eid Mubarak!',
-      subtitle: 'TaqabbalAllahu minna wa minkum · Eid al-Fitr',
+      title: isAr ? 'عيد مبارك!' : 'Eid Mubarak!',
+      subtitle: isAr
+        ? 'تقبل الله منا ومنكم · عيد الفطر'
+        : 'TaqabbalAllahu minna wa minkum · Eid al-Fitr',
     };
   }
   if (m === 12 && d === 10) {
     return {
-      title: 'Eid Mubarak!',
-      subtitle: 'TaqabbalAllahu minna wa minkum · Eid al-Adha',
+      title: isAr ? 'عيد مبارك!' : 'Eid Mubarak!',
+      subtitle: isAr
+        ? 'تقبل الله منا ومنكم · عيد الأضحى'
+        : 'TaqabbalAllahu minna wa minkum · Eid al-Adha',
     };
   }
   if (m === 12 && d === 9) {
     return {
-      title: 'Day of Arafah',
-      subtitle: 'Make abundant Dua & Takbir today',
+      title: isAr ? 'يوم عرفة' : 'Day of Arafah',
+      subtitle: isAr ? 'أكثروا من الدعاء والتكبير اليوم' : 'Make abundant Dua & Takbir today',
     };
   }
   if (m === 12 && d >= 1 && d <= 9) {
     return {
-      title: 'Blessed 10 Days of Dhul Hijjah',
-      subtitle: 'Increase in Dhikr, Takbir, and good deeds',
+      title: isAr ? 'عشر ذي الحجة المباركة' : 'Blessed 10 Days of Dhul Hijjah',
+      subtitle: isAr
+        ? 'أكثروا من الذكر والتكبير والعمل الصالح'
+        : 'Increase in Dhikr, Takbir, and good deeds',
     };
   }
   if (m === 9) {
     return {
-      title: d >= 21 ? 'Last 10 Nights of Ramadan' : 'Ramadan Mubarak',
+      title:
+        d >= 21
+          ? isAr
+            ? 'العشر الأواخر من رمضان'
+            : 'Last 10 Nights of Ramadan'
+          : isAr
+          ? 'رمضان مبارك'
+          : 'Ramadan Mubarak',
       subtitle:
         d >= 21
-          ? 'Seek Laylatul Qadr · "Allahumma innaka Afuwwun..."'
+          ? isAr
+            ? 'تحروا ليلة القدر · اللهم إنك عفو تحب العفو فاعف عنا'
+            : 'Seek Laylatul Qadr · "Allahumma innaka Afuwwun..."'
+          : isAr
+          ? 'تقبل الله صيامكم وقيامكم'
           : 'May Allah accept your fasting and prayers',
     };
   }
   if (m === 1 && d === 10) {
     return {
-      title: 'Day of Ashura',
-      subtitle: 'A blessed day of fasting and gratitude',
+      title: isAr ? 'يوم عاشوراء' : 'Day of Ashura',
+      subtitle: isAr ? 'يوم مبارك للصيام والشكر' : 'A blessed day of fasting and gratitude',
     };
   }
   if (isFriday) {
     return {
-      title: "Jumu'ah Mubarak",
-      subtitle: 'Remember Surah Al-Kahf & Salawat upon the Prophet ﷺ',
+      title: isAr ? 'جمعة مباركة' : "Jumu'ah Mubarak",
+      subtitle: isAr
+        ? 'لا تنسوا سورة الكهف والصلاة على النبي ﷺ'
+        : 'Remember Surah Al-Kahf & Salawat upon the Prophet ﷺ',
     };
   }
   return null;
@@ -214,6 +252,7 @@ function SalamGreeting() {
 }
 
 function MainScreen() {
+  const [lang, setLang] = useState('en');
   const [engineActive, setEngineActive] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -229,14 +268,18 @@ function MainScreen() {
   const [activeTab, setActiveTab] = useState('all'); // 'all' | 'prayers' | 'favorites'
   const [prayerAlertsEnabled, setPrayerAlertsEnabled] = useState(true);
 
+  const t = UI_TEXT[lang];
+  const isAr = lang === 'ar';
+
   const loadLocalStorage = useCallback(async () => {
     try {
-      const [cachedJson, favJson, prayersJson, alertsVal] = await Promise.all([
-          AsyncStorage.getItem(CACHE_DUAS_KEY),
-          AsyncStorage.getItem(FAVORITES_KEY),
-          AsyncStorage.getItem(CACHE_PRAYERS_KEY),
-          AsyncStorage.getItem(PRAYER_ALERTS_KEY),
-        ]);
+      const [cachedJson, favJson, prayersJson, alertsVal, savedLang] = await Promise.all([
+        AsyncStorage.getItem(CACHE_DUAS_KEY),
+        AsyncStorage.getItem(FAVORITES_KEY),
+        AsyncStorage.getItem(CACHE_PRAYERS_KEY),
+        AsyncStorage.getItem(PRAYER_ALERTS_KEY),
+        AsyncStorage.getItem(LANG_KEY),
+      ]);
       if (cachedJson) {
         const parsed = JSON.parse(cachedJson);
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -254,10 +297,22 @@ function MainScreen() {
       if (alertsVal !== null) {
         setPrayerAlertsEnabled(alertsVal === 'true');
       }
+      if (savedLang === 'ar' || savedLang === 'en') {
+        setLang(savedLang);
+      }
     } catch (err) {
       console.warn('Could not read local cache:', err.message);
     }
   }, []);
+
+  const toggleLanguage = async () => {
+    const nextLang = lang === 'en' ? 'ar' : 'en';
+    setLang(nextLang);
+    await AsyncStorage.setItem(LANG_KEY, nextLang);
+    if (prayerAlertsEnabled && prayerData?.timings) {
+      scheduleDailyPrayerNotifications(prayerData.timings, nextLang).catch(() => {});
+    }
+  };
 
   const toggleFavorite = async (slug) => {
     const updated = favorites.includes(slug)
@@ -390,27 +445,29 @@ function MainScreen() {
     }
     init();
   }, [loadLocalStorage, fetchAllDuas, refreshLiveContext]);
-    useEffect(() => {
-  if (prayerData?.timings && prayerAlertsEnabled) {
-    scheduleDailyPrayerNotifications(prayerData.timings).catch((err) =>
-      console.warn('Prayer alert sync skipped:', err.message)
-    );
-  }
-}, [prayerData, prayerAlertsEnabled]);
 
-const togglePrayerAlerts = async (value) => {
-  setPrayerAlertsEnabled(value);
-  await AsyncStorage.setItem(PRAYER_ALERTS_KEY, String(value));
-  if (value && prayerData?.timings) {
-    try {
-      await scheduleDailyPrayerNotifications(prayerData.timings);
-    } catch (err) {
-      setError(err.message);
+  useEffect(() => {
+    if (prayerData?.timings && prayerAlertsEnabled) {
+      scheduleDailyPrayerNotifications(prayerData.timings, lang).catch((err) =>
+        console.warn('Prayer alert sync skipped:', err.message)
+      );
     }
-  } else {
-    await cancelDailyPrayerNotifications();
-  }
-};
+  }, [prayerData, prayerAlertsEnabled, lang]);
+
+  const togglePrayerAlerts = async (value) => {
+    setPrayerAlertsEnabled(value);
+    await AsyncStorage.setItem(PRAYER_ALERTS_KEY, String(value));
+    if (value && prayerData?.timings) {
+      try {
+        await scheduleDailyPrayerNotifications(prayerData.timings, lang);
+      } catch (err) {
+        setError(err.message);
+      }
+    } else {
+      await cancelDailyPrayerNotifications();
+    }
+  };
+
   const toggleEngine = async () => {
     if (engineActive) {
       await stopContextEngine();
@@ -433,9 +490,12 @@ const togglePrayerAlerts = async (value) => {
     setRefreshing(false);
   };
 
-  const nextPrayer = getNextPrayerInfo(prayerData?.timings);
-  const specialDay = getSpecialIslamicDay(prayerData?.hijri);
+  const nextPrayer = getNextPrayerInfo(prayerData?.timings, lang);
+  const specialDay = getSpecialIslamicDay(prayerData?.hijri, lang);
   const favoriteDuas = allDuas.filter((d) => favorites.includes(d.slug));
+
+  const displayWeather =
+    context && (isAr ? WEATHER_AR[context.weatherMain] || context.weatherMain : context.weatherMain);
 
   return (
     <SafeAreaView
@@ -450,7 +510,7 @@ const togglePrayerAlerts = async (value) => {
           <RefreshControl refreshing={refreshing} onRefresh={onPullRefresh} tintColor="#34d399" />
         }
       >
-        {/* Header: Logo + Bilingual Title + Live Status */}
+        {/* Header: Logo + Bilingual Title + Language & Live Controls */}
         <View className="flex-row justify-between items-center mb-5 mt-1 gap-2">
           <View className="flex-row items-center gap-3 flex-1">
             <Image
@@ -459,16 +519,16 @@ const togglePrayerAlerts = async (value) => {
             />
             <View style={{ flex: 1 }}>
               <View className="flex-row items-center flex-wrap gap-1.5">
-                <Text style={{ color: '#f8fafc', fontSize: 20, fontWeight: '700' }}>
+                <Text style={{ color: '#f8fafc', fontSize: 19, fontWeight: '700' }}>
                   DhikrWay
                 </Text>
-                <Text style={{ color: '#34d399', fontSize: 16, fontWeight: '300' }}>
+                <Text style={{ color: '#34d399', fontSize: 15, fontWeight: '300' }}>
                   |
                 </Text>
                 <Text
                   style={{
                     color: '#a7f3d0',
-                    fontSize: 18,
+                    fontSize: 17,
                     fontWeight: '700',
                     writingDirection: 'rtl',
                   }}
@@ -477,37 +537,54 @@ const togglePrayerAlerts = async (value) => {
                 </Text>
               </View>
               <Text style={{ color: '#6ee7b7' }} className="text-xs font-medium mt-0.5">
-                {prayerData?.hijriDate || 'Sunnah Duas for Every Moment'}
+                {prayerData?.hijriDate || t.tagline}
               </Text>
             </View>
           </View>
 
-          <TouchableOpacity
-            onPress={toggleEngine}
-            style={{
-              backgroundColor: engineActive ? 'rgba(16,185,129,0.14)' : 'rgba(148,163,184,0.1)',
-              borderColor: engineActive ? 'rgba(16,185,129,0.4)' : 'rgba(148,163,184,0.2)',
-            }}
-            className="px-3.5 py-2 rounded-full border flex-row items-center gap-1.5"
-          >
-            <View
+          <View className="flex-row items-center gap-1.5">
+            {/* Language Toggle Pill */}
+            <TouchableOpacity
+              onPress={toggleLanguage}
               style={{
-                width: 7,
-                height: 7,
-                borderRadius: 4,
-                backgroundColor: engineActive ? '#34d399' : '#64748b',
+                backgroundColor: 'rgba(234,179,8,0.12)',
+                borderColor: 'rgba(234,179,8,0.4)',
               }}
-            />
-            <Text
-              style={{ color: engineActive ? '#a7f3d0' : '#94a3b8' }}
-              className="text-xs font-semibold"
+              className="px-2.5 py-2 rounded-full border"
             >
-              {engineActive ? 'Live' : 'Paused'}
-            </Text>
-          </TouchableOpacity>
+              <Text style={{ color: '#fde047' }} className="text-xs font-bold">
+                {isAr ? 'EN' : 'عربي'}
+              </Text>
+            </TouchableOpacity>
+
+            {/* Live Status Pill */}
+            <TouchableOpacity
+              onPress={toggleEngine}
+              style={{
+                backgroundColor: engineActive ? 'rgba(16,185,129,0.14)' : 'rgba(148,163,184,0.1)',
+                borderColor: engineActive ? 'rgba(16,185,129,0.4)' : 'rgba(148,163,184,0.2)',
+              }}
+              className="px-3 py-2 rounded-full border flex-row items-center gap-1.5"
+            >
+              <View
+                style={{
+                  width: 7,
+                  height: 7,
+                  borderRadius: 4,
+                  backgroundColor: engineActive ? '#34d399' : '#64748b',
+                }}
+              />
+              <Text
+                style={{ color: engineActive ? '#a7f3d0' : '#94a3b8' }}
+                className="text-xs font-semibold"
+              >
+                {engineActive ? t.live : t.paused}
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
-        {/* Special Islamic Day Banner (Jumu'ah, Ramadan, Eid, Arafah, Ashura) */}
+        {/* Special Islamic Day Banner */}
         {specialDay && (
           <View
             style={{
@@ -516,20 +593,29 @@ const togglePrayerAlerts = async (value) => {
             }}
             className="rounded-3xl p-4 mb-4 border"
           >
-            <Text style={{ color: '#fde047' }} className="text-base font-bold">
+            <Text
+              style={{ color: '#fde047', textAlign: isAr ? 'right' : 'left' }}
+              className="text-base font-bold"
+            >
               ✦ {specialDay.title}
             </Text>
-            <Text style={{ color: '#fef08a' }} className="text-xs mt-1 opacity-85">
+            <Text
+              style={{ color: '#fef08a', textAlign: isAr ? 'right' : 'left' }}
+              className="text-xs mt-1 opacity-85"
+            >
               {specialDay.subtitle}
             </Text>
           </View>
         )}
 
-        {/* Offline / Cold-Start Notice */}
+        {/* Offline Notice */}
         {isOfflineCache && (
           <View className="bg-amber-950/50 border border-amber-700/60 rounded-2xl p-3 mb-4">
-            <Text style={{ color: '#fcd34d' }} className="text-xs">
-              Offline mode · Showing saved Duas & prayer times
+            <Text
+              style={{ color: '#fcd34d', textAlign: isAr ? 'right' : 'left' }}
+              className="text-xs"
+            >
+              {t.offlineNotice}
             </Text>
           </View>
         )}
@@ -540,7 +626,7 @@ const togglePrayerAlerts = async (value) => {
           </View>
         )}
 
-        {/* Sleek Hero Context + Next Prayer Card */}
+        {/* Hero Context + Next Prayer Card */}
         <View
           style={{ backgroundColor: '#0b1915', borderColor: '#163028' }}
           className="rounded-3xl p-5 mb-6 border"
@@ -552,14 +638,16 @@ const togglePrayerAlerts = async (value) => {
               <View className="flex-row justify-between items-center">
                 <View>
                   <Text style={{ color: '#94a3b8' }} className="text-xs uppercase tracking-wider">
-                    Next Prayer
+                    {t.nextPrayer}
                   </Text>
                   <Text style={{ color: '#ffffff' }} className="text-2xl font-bold mt-0.5">
-                    {nextPrayer ? `${nextPrayer.name} · ${nextPrayer.time}` : 'Loading...'}
+                    {nextPrayer
+                      ? `${PRAYER_LABELS[lang][nextPrayer.name]} · ${nextPrayer.time}`
+                      : t.loading}
                   </Text>
                   {nextPrayer && (
                     <Text style={{ color: '#34d399' }} className="text-xs font-semibold mt-0.5">
-                      in {nextPrayer.countdown}
+                      {t.inPrefix} {nextPrayer.countdown}
                     </Text>
                   )}
                 </View>
@@ -570,36 +658,37 @@ const togglePrayerAlerts = async (value) => {
                       {context.tempF}°F
                     </Text>
                     <Text style={{ color: '#94a3b8' }} className="text-xs capitalize">
-                      {context.weatherMain}
+                      {displayWeather}
                     </Text>
                   </View>
                 )}
               </View>
 
-              {/* Subtle Context Pills */}
               {context && (
                 <View className="flex-row flex-wrap gap-2 mt-4 pt-3 border-t border-emerald-950">
                   <View className="bg-black/30 px-3 py-1 rounded-full">
                     <Text style={{ color: '#a7f3d0' }} className="text-[11px]">
                       {context.speedMph > 15
-                        ? `Traveling · ${context.speedMph} mph`
+                        ? `${t.traveling} · ${context.speedMph} mph`
                         : context.speedMph > 3
-                        ? `Walking · ${context.speedMph} mph`
-                        : 'Stationary'}
+                        ? `${t.walking} · ${context.speedMph} mph`
+                        : t.stationary}
                     </Text>
                   </View>
 
                   {context.activeTimeWindow && (
                     <View className="bg-black/30 px-3 py-1 rounded-full">
-                      <Text style={{ color: '#d8b4fe' }} className="text-[11px] capitalize">
-                        {context.activeTimeWindow} Adhkar Time
+                      <Text style={{ color: '#d8b4fe' }} className="text-[11px]">
+                        {context.activeTimeWindow === 'morning'
+                          ? t.morningAdhkar
+                          : t.eveningAdhkar}
                       </Text>
                     </View>
                   )}
 
                   <View className="bg-black/30 px-3 py-1 rounded-full">
                     <Text style={{ color: '#94a3b8' }} className="text-[11px]">
-                      {context.enteredMosque ? 'At Masjid' : 'Masjid Detection On'}
+                      {context.enteredMosque ? t.atMasjid : t.masjidOn}
                     </Text>
                   </View>
                 </View>
@@ -608,17 +697,21 @@ const togglePrayerAlerts = async (value) => {
           )}
         </View>
 
-        {/* Recommended Now (Triggered Duas) */}
+        {/* Recommended Now */}
         {triggeredDuas.length > 0 && (
           <View className="mb-3">
-            <Text style={{ color: '#a7f3d0' }} className="text-xs uppercase tracking-widest font-bold mb-3">
-              Recommended For This Moment
+            <Text
+              style={{ color: '#a7f3d0', textAlign: isAr ? 'right' : 'left' }}
+              className="text-xs uppercase tracking-widest font-bold mb-3"
+            >
+              {t.recommendedNow}
             </Text>
             {triggeredDuas.map((dua) => (
               <DuaCard
                 key={dua._id || dua.slug}
                 dua={dua}
                 highlighted
+                lang={lang}
                 isFavorite={favorites.includes(dua.slug)}
                 onToggleFavorite={toggleFavorite}
               />
@@ -626,24 +719,22 @@ const togglePrayerAlerts = async (value) => {
           </View>
         )}
 
-        {/* Segmented Control Tabs: Duas | Prayer Times | Saved */}
+        {/* Segmented Control Tabs */}
         <View
           style={{ backgroundColor: '#0b1512', borderColor: '#162923' }}
           className="flex-row p-1.5 rounded-2xl border mb-5 mt-1"
         >
           {[
-            { id: 'all', label: `Duas (${allDuas.length})` },
-            { id: 'prayers', label: 'Prayer Times' },
-            { id: 'favorites', label: `Saved (${favorites.length})` },
+            { id: 'all', label: `${t.tabDuas} (${allDuas.length})` },
+            { id: 'prayers', label: t.tabPrayers },
+            { id: 'favorites', label: `${t.tabSaved} (${favorites.length})` },
           ].map((tab) => {
             const active = activeTab === tab.id;
             return (
               <TouchableOpacity
                 key={tab.id}
                 onPress={() => setActiveTab(tab.id)}
-                style={{
-                  backgroundColor: active ? '#132a22' : 'transparent',
-                }}
+                style={{ backgroundColor: active ? '#132a22' : 'transparent' }}
                 className="flex-1 py-2.5 rounded-xl items-center"
               >
                 <Text
@@ -664,6 +755,7 @@ const togglePrayerAlerts = async (value) => {
               <DuaCard
                 key={dua._id || dua.slug}
                 dua={dua}
+                lang={lang}
                 isFavorite={favorites.includes(dua.slug)}
                 onToggleFavorite={toggleFavorite}
               />
@@ -684,29 +776,37 @@ const togglePrayerAlerts = async (value) => {
                       {prayerData.gregorianDate} · {prayerData.methodName}
                     </Text>
                   </View>
-                    {/* 5 Daily Prayer Notifications Toggle */}
-               <View
-                 style={{
-                   backgroundColor: 'rgba(16,185,129,0.08)',
-                   borderColor: 'rgba(16,185,129,0.25)',
-                 }}
-                 className="flex-row justify-between items-center p-3.5 rounded-2xl border mb-4"
-               >
-                 <View style={{ flex: 1, paddingRight: 10 }}>
-                   <Text style={{ color: '#f8fafc' }} className="text-sm font-semibold">
-                     Prayer Time Alerts
-                   </Text>
-                   <Text style={{ color: '#94a3b8' }} className="text-[11px] mt-0.5">
-                     Notify for Fajr, Dhuhr, Asr, Maghrib &amp; Isha
-                   </Text>
-                 </View>
-                 <Switch
-                   value={prayerAlertsEnabled}
-                   onValueChange={togglePrayerAlerts}
-                   trackColor={{ false: '#334155', true: '#059669' }}
-                   thumbColor={prayerAlertsEnabled ? '#a7f3d0' : '#94a3b8'}
-                 />
-               </View>
+
+                  {/* 5 Daily Prayer Notifications Toggle */}
+                  <View
+                    style={{
+                      backgroundColor: 'rgba(16,185,129,0.08)',
+                      borderColor: 'rgba(16,185,129,0.25)',
+                    }}
+                    className="flex-row justify-between items-center p-3.5 rounded-2xl border mb-4"
+                  >
+                    <View style={{ flex: 1, paddingRight: 10 }}>
+                      <Text
+                        style={{ color: '#f8fafc', textAlign: isAr ? 'right' : 'left' }}
+                        className="text-sm font-semibold"
+                      >
+                        {t.prayerAlertsTitle}
+                      </Text>
+                      <Text
+                        style={{ color: '#94a3b8', textAlign: isAr ? 'right' : 'left' }}
+                        className="text-[11px] mt-0.5"
+                      >
+                        {t.prayerAlertsSub}
+                      </Text>
+                    </View>
+                    <Switch
+                      value={prayerAlertsEnabled}
+                      onValueChange={togglePrayerAlerts}
+                      trackColor={{ false: '#334155', true: '#059669' }}
+                      thumbColor={prayerAlertsEnabled ? '#a7f3d0' : '#94a3b8'}
+                    />
+                  </View>
+
                   {PRAYER_ORDER.map((name) => {
                     const isNext = nextPrayer?.name === name;
                     return (
@@ -723,11 +823,11 @@ const togglePrayerAlerts = async (value) => {
                             style={{ color: isNext ? '#6ee7b7' : '#e2e8f0' }}
                             className="text-sm font-semibold"
                           >
-                            {name}
+                            {PRAYER_LABELS[lang][name]}
                           </Text>
                           {isNext && (
                             <Text style={{ color: '#34d399' }} className="text-[11px] font-medium">
-                              · in {nextPrayer.countdown}
+                              · {t.inPrefix} {nextPrayer.countdown}
                             </Text>
                           )}
                         </View>
@@ -735,7 +835,7 @@ const togglePrayerAlerts = async (value) => {
                           style={{ color: isNext ? '#a7f3d0' : '#ffffff' }}
                           className="text-sm font-bold"
                         >
-                          {formatTo12Hour(prayerData.timings[name])}
+                          {formatTo12Hour(prayerData.timings[name], lang)}
                         </Text>
                       </View>
                     );
@@ -744,14 +844,14 @@ const togglePrayerAlerts = async (value) => {
               ) : (
                 <View>
                   <Text style={{ color: '#94a3b8' }} className="text-sm mb-3">
-                    {prayerError || 'Loading live Sunni prayer times for your location...'}
+                    {prayerError || t.loadingPrayers}
                   </Text>
                   <TouchableOpacity
                     onPress={() => refreshLiveContext()}
                     className="bg-emerald-900/50 border border-emerald-500 rounded-xl py-2.5 items-center"
                   >
                     <Text style={{ color: '#6ee7b7' }} className="text-xs font-bold">
-                      Retry Prayer Times
+                      {t.retryPrayers}
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -765,6 +865,7 @@ const togglePrayerAlerts = async (value) => {
                 <DuaCard
                   key={dua._id || dua.slug}
                   dua={dua}
+                  lang={lang}
                   isFavorite={true}
                   onToggleFavorite={toggleFavorite}
                 />
@@ -775,16 +876,16 @@ const togglePrayerAlerts = async (value) => {
                 className="rounded-3xl p-6 border items-center"
               >
                 <Text style={{ color: '#cbd5e1' }} className="text-sm font-medium mb-1">
-                  No saved Duas yet
+                  {t.noSavedTitle}
                 </Text>
                 <Text style={{ color: '#64748b' }} className="text-xs text-center">
-                  Tap the ☆ icon on any Dua card to keep it handy here.
+                  {t.noSavedSub}
                 </Text>
               </View>
             ))}
         </View>
 
-        {/* Dev Simulator tucked at bottom — automatically stripped from EAS production builds */}
+        {/* Dev Simulator tucked at bottom — automatically stripped in production builds */}
         {__DEV__ && (
           <View className="mt-4 pt-4 border-t border-slate-900">
             <Text className="text-[11px] uppercase tracking-wider text-slate-500 font-semibold mb-2">

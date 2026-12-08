@@ -1,0 +1,117 @@
+export const LANG_KEY = '@dua_engine_lang';
+
+export const DUA_AR_META = {
+  'mosque-entry': { title: 'دعاء دخول المسجد', reference: 'صحيح مسلم ٧١٣' },
+  'mosque-exit': { title: 'دعاء الخروج من المسجد', reference: 'صحيح مسلم ٧١٣' },
+  thunder: { title: 'دعاء سماع الرعد', reference: 'الموطأ / صحيح الأدب المفرد ٧٢٣' },
+  rain: { title: 'دعاء نزول المطر', reference: 'صحيح البخاري ١٠٣٢' },
+  'strong-wind': { title: 'دعاء اشتداد الريح', reference: 'صحيح مسلم ٨٩٩' },
+  travel: { title: 'دعاء السفر', reference: 'الزخرف ١٣-١٤ / صحيح مسلم ١٣٤٢' },
+  'leaving-home': { title: 'دعاء الخروج من المنزل', reference: 'سنن أبي داود ٥٠٩٥ (صحيح)' },
+  'sayyidul-istighfar': { title: 'سيد الاستغفار', reference: 'صحيح البخاري ٦٣٠٦' },
+  'morning-adhkar': { title: 'أذكار الصباح', reference: 'صحيح مسلم ٢٧٢٣' },
+  'evening-adhkar': { title: 'أذكار المساء', reference: 'صحيح مسلم ٢٧٢٣' },
+};
+
+export const CATEGORY_LABELS = {
+  en: {
+    location: 'Masjid',
+    weather: 'Weather',
+    movement: 'Travel',
+    time: 'Adhkar',
+  },
+  ar: {
+    location: 'المسجد',
+    weather: 'الطقس',
+    movement: 'السفر',
+    time: 'الأذكار',
+  },
+};
+
+export const PRAYER_LABELS = {
+  en: {
+    Fajr: 'Fajr',
+    Sunrise: 'Sunrise',
+    Dhuhr: 'Dhuhr',
+    Asr: 'Asr',
+    Maghrib: 'Maghrib',
+    Isha: 'Isha',
+  },
+  ar: {
+    Fajr: 'الفجر',
+    Sunrise: 'الشروق',
+    Dhuhr: 'الظهر',
+    Asr: 'العصر',
+    Maghrib: 'المغرب',
+    Isha: 'العشاء',
+  },
+};
+
+export const WEATHER_AR = {
+  Clear: 'صافٍ',
+  Clouds: 'غائم',
+  Rain: 'مطر',
+  Drizzle: 'رذاذ',
+  Thunderstorm: 'عاصفة رعدية',
+  Snow: 'ثلج',
+  Mist: 'ضباب',
+  Fog: 'ضباب',
+  Haze: 'غبار خفيف',
+};
+
+export const UI_TEXT = {
+  en: {
+    tagline: 'Sunnah Duas for Every Moment',
+    live: 'Live',
+    paused: 'Paused',
+    offlineNotice: 'Offline mode · Showing saved Duas & prayer times',
+    nextPrayer: 'Next Prayer',
+    loading: 'Loading...',
+    inPrefix: 'in',
+    tomorrow: 'Tomorrow',
+    traveling: 'Traveling',
+    walking: 'Walking',
+    stationary: 'Stationary',
+    morningAdhkar: 'Morning Adhkar Time',
+    eveningAdhkar: 'Evening Adhkar Time',
+    atMasjid: 'At Masjid',
+    masjidOn: 'Masjid Detection On',
+    recommendedNow: 'Recommended For This Moment',
+    tabDuas: 'Duas',
+    tabPrayers: 'Prayer Times',
+    tabSaved: 'Saved',
+    prayerAlertsTitle: 'Prayer Time Alerts',
+    prayerAlertsSub: 'Notify for Fajr, Dhuhr, Asr, Maghrib & Isha',
+    loadingPrayers: 'Loading live Sunni prayer times for your location...',
+    retryPrayers: 'Retry Prayer Times',
+    noSavedTitle: 'No saved Duas yet',
+    noSavedSub: 'Tap the ☆ icon on any Dua card to keep it handy here.',
+  },
+  ar: {
+    tagline: 'أدعية وأذكار نبوية لكل حين',
+    live: 'مباشر',
+    paused: 'متوقف',
+    offlineNotice: 'وضع عدم الاتصال · عرض الأدعية والمواقيت المحفوظة',
+    nextPrayer: 'الصلاة القادمة',
+    loading: 'جارٍ التحميل...',
+    inPrefix: 'بعد',
+    tomorrow: 'غداً',
+    traveling: 'سفر',
+    walking: 'مشي',
+    stationary: 'ثابت',
+    morningAdhkar: 'وقت أذكار الصباح',
+    eveningAdhkar: 'وقت أذكار المساء',
+    atMasjid: 'في المسجد',
+    masjidOn: 'رصد المساجد مفعّل',
+    recommendedNow: 'مقترح لهذه اللحظة',
+    tabDuas: 'الأدعية',
+    tabPrayers: 'مواقيت الصلاة',
+    tabSaved: 'المحفوظات',
+    prayerAlertsTitle: 'تنبيهات أوقات الصلاة',
+    prayerAlertsSub: 'إشعار عند الفجر والظهر والعصر والمغرب والعشاء',
+    loadingPrayers: 'جارٍ جلب مواقيت الصلاة لموقعك...',
+    retryPrayers: 'إعادة المحاولة',
+    noSavedTitle: 'لا توجد أدعية محفوظة بعد',
+    noSavedSub: 'اضغط على ☆ في أي بطاقة دعاء لحفظه هنا.',
+  },
+};
