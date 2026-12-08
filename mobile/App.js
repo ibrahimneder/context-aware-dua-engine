@@ -16,11 +16,13 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import DuaCard from './src/components/DuaCard';
+import HelpModal from './src/components/HelpModal';
 import {
   LANG_KEY,
   UI_TEXT,
   PRAYER_LABELS,
   WEATHER_AR,
+  HIJRI_MONTHS_AR,
 } from './src/i18n/translations';
 import {
   startContextEngine,
@@ -35,6 +37,7 @@ const CACHE_DUAS_KEY = '@dua_engine_cached_duas';
 const CACHE_PRAYERS_KEY = '@dua_engine_cached_prayers';
 const FAVORITES_KEY = '@dua_engine_favorites';
 const PRAYER_ALERTS_KEY = '@dua_engine_prayer_alerts';
+const UNIT_PREF_KEY = '@dua_engine_unit_pref';
 
 const PRAYER_ORDER = ['Fajr', 'Sunrise', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
 
@@ -267,18 +270,21 @@ function MainScreen() {
   const [prayerError, setPrayerError] = useState(null);
   const [activeTab, setActiveTab] = useState('all'); // 'all' | 'prayers' | 'favorites'
   const [prayerAlertsEnabled, setPrayerAlertsEnabled] = useState(true);
+  const [showHelp, setShowHelp] = useState(false);
+  const [unitPref, setUnitPref] = useState('auto'); // 'auto' | 'metric' | 'imperial'
 
   const t = UI_TEXT[lang];
   const isAr = lang === 'ar';
 
   const loadLocalStorage = useCallback(async () => {
     try {
-      const [cachedJson, favJson, prayersJson, alertsVal, savedLang] = await Promise.all([
+      const [cachedJson, favJson, prayersJson, alertsVal, savedLang, savedUnit] = await Promise.all([
         AsyncStorage.getItem(CACHE_DUAS_KEY),
         AsyncStorage.getItem(FAVORITES_KEY),
         AsyncStorage.getItem(CACHE_PRAYERS_KEY),
         AsyncStorage.getItem(PRAYER_ALERTS_KEY),
         AsyncStorage.getItem(LANG_KEY),
+        AsyncStorage.getItem(UNIT_PREF_KEY),
       ]);
       if (cachedJson) {
         const parsed = JSON.parse(cachedJson);
@@ -300,10 +306,26 @@ function MainScreen() {
       if (savedLang === 'ar' || savedLang === 'en') {
         setLang(savedLang);
       }
+      if (savedUnit === 'auto' || savedUnit === 'metric' || savedUnit === 'imperial') {
+        setUnitPref(savedUnit);
+      }
     } catch (err) {
       console.warn('Could not read local cache:', err.message);
     }
   }, []);
+
+  const toggleUnitPref = async () => {
+    const next =
+      unitPref === 'auto'
+        ? context?.recommendedUnit === 'metric'
+          ? 'imperial'
+          : 'metric'
+        : unitPref === 'metric'
+        ? 'imperial'
+        : 'auto';
+    setUnitPref(next);
+    await AsyncStorage.setItem(UNIT_PREF_KEY, next);
+  };
 
   const toggleLanguage = async () => {
     const nextLang = lang === 'en' ? 'ar' : 'en';
@@ -340,10 +362,12 @@ function MainScreen() {
     }
   }, []);
 
-  const fetchPrayerTimes = useCallback(async (lat, lon) => {
+  const fetchPrayerTimes = useCallback(async (lat, lon, method = 3, country = '') => {
     setPrayerError(null);
     try {
-      const res = await fetch(`${API_URL}/api/prayer-times?lat=${lat}&lon=${lon}&method=2`);
+      const res = await fetch(
+        `${API_URL}/api/prayer-times?lat=${lat}&lon=${lon}&method=${method}&country=${country}`
+      );
       if (res.ok) {
         const data = await res.json();
         if (data?.timings && data?.hijri) {
@@ -357,7 +381,7 @@ function MainScreen() {
       try {
         const ts = Math.floor(Date.now() / 1000);
         const directRes = await fetch(
-          `https://api.aladhan.com/v1/timings/${ts}?latitude=${lat}&longitude=${lon}&method=2`
+          `https://api.aladhan.com/v1/timings/${ts}?latitude=${lat}&longitude=${lon}&method=${method}`
         );
         const json = await directRes.json();
         const d = json?.data;
@@ -379,7 +403,7 @@ function MainScreen() {
             },
             hijriDate: `${d.date.hijri.day} ${d.date.hijri.month.en} ${d.date.hijri.year} AH`,
             gregorianDate: d.date.readable,
-            methodName: d.meta?.method?.name || 'ISNA',
+            methodName: d.meta?.method?.name || 'Muslim World League',
           };
           setPrayerData(formatted);
           await AsyncStorage.setItem(CACHE_PRAYERS_KEY, JSON.stringify(formatted));
@@ -407,20 +431,24 @@ function MainScreen() {
             ? pos.coords.speed * 2.23694
             : 0;
 
-        const [contextRes] = await Promise.all([
-          evaluateContext({
-            lat: pos.coords.latitude,
-            lon: pos.coords.longitude,
-            speedMph,
-            enteredMosque: overrides.enteredMosque || false,
-            simulateWeather: overrides.simulateWeather || null,
-          }),
-          fetchPrayerTimes(pos.coords.latitude, pos.coords.longitude),
-        ]);
+        const contextRes = await evaluateContext({
+          lat: pos.coords.latitude,
+          lon: pos.coords.longitude,
+          speedMph,
+          enteredMosque: overrides.enteredMosque || false,
+          simulateWeather: overrides.simulateWeather || null,
+        });
 
         setContext(contextRes.context);
         setTriggeredDuas(contextRes.triggeredDuas || []);
         setIsOfflineCache(false);
+
+        await fetchPrayerTimes(
+          pos.coords.latitude,
+          pos.coords.longitude,
+          contextRes.context?.recommendedPrayerMethod || 3,
+          contextRes.context?.country || ''
+        );
       } catch (err) {
         setError(err.message);
       }
@@ -497,6 +525,33 @@ function MainScreen() {
   const displayWeather =
     context && (isAr ? WEATHER_AR[context.weatherMain] || context.weatherMain : context.weatherMain);
 
+  const useMetric =
+    unitPref === 'metric' || (unitPref === 'auto' && context?.recommendedUnit === 'metric');
+
+  const displayTemp = context
+    ? useMetric
+      ? `${context.tempC ?? Math.round(((context.tempF - 32) * 5) / 9)}°C`
+      : `${context.tempF}°F`
+    : '';
+
+  const displaySpeed = context
+    ? useMetric
+      ? `${context.speedKmh ?? Number((context.speedMph * 1.60934).toFixed(1))} ${t.kmhUnit}`
+      : `${context.speedMph} ${t.mphUnit}`
+    : '';
+
+  const displayHijriDate = prayerData?.hijri
+    ? isAr
+      ? `${prayerData.hijri.day} ${HIJRI_MONTHS_AR[prayerData.hijri.monthNumber] || prayerData.hijri.monthEn} ${prayerData.hijri.year} هـ`
+      : prayerData.hijriDate
+    : prayerData?.hijriDate;
+
+  const nextCountdownLabel = nextPrayer
+    ? nextPrayer.countdown === t.tomorrow
+      ? t.tomorrow
+      : `${t.inPrefix} ${nextPrayer.countdown}`
+    : '';
+
   return (
     <SafeAreaView
       style={{ flex: 1, backgroundColor: '#050c0a' }}
@@ -510,7 +565,7 @@ function MainScreen() {
           <RefreshControl refreshing={refreshing} onRefresh={onPullRefresh} tintColor="#34d399" />
         }
       >
-        {/* Header: Logo + Bilingual Title + Language & Live Controls */}
+        {/* Header: Logo + Bilingual Title + Help, Language & Live Controls */}
         <View className="flex-row justify-between items-center mb-5 mt-1 gap-2">
           <View className="flex-row items-center gap-3 flex-1">
             <Image
@@ -537,12 +592,29 @@ function MainScreen() {
                 </Text>
               </View>
               <Text style={{ color: '#6ee7b7' }} className="text-xs font-medium mt-0.5">
-                {prayerData?.hijriDate || t.tagline}
+                {displayHijriDate || t.tagline}
               </Text>
             </View>
           </View>
 
           <View className="flex-row items-center gap-1.5">
+            {/* Help / About Button */}
+            <TouchableOpacity
+              onPress={() => setShowHelp(true)}
+              style={{
+                backgroundColor: 'rgba(148,163,184,0.12)',
+                borderColor: 'rgba(148,163,184,0.28)',
+                width: 30,
+                height: 30,
+                borderRadius: 15,
+              }}
+              className="border items-center justify-center"
+            >
+              <Text style={{ color: '#cbd5e1' }} className="text-xs font-bold">
+                ?
+              </Text>
+            </TouchableOpacity>
+
             {/* Language Toggle Pill */}
             <TouchableOpacity
               onPress={toggleLanguage}
@@ -647,20 +719,21 @@ function MainScreen() {
                   </Text>
                   {nextPrayer && (
                     <Text style={{ color: '#34d399' }} className="text-xs font-semibold mt-0.5">
-                      {t.inPrefix} {nextPrayer.countdown}
+                      {nextCountdownLabel}
                     </Text>
                   )}
                 </View>
 
                 {context && (
-                  <View className="items-end">
+                  <TouchableOpacity onPress={toggleUnitPref} className="items-end">
                     <Text style={{ color: '#e2e8f0' }} className="text-lg font-bold">
-                      {context.tempF}°F
+                      {displayTemp}
                     </Text>
                     <Text style={{ color: '#94a3b8' }} className="text-xs capitalize">
                       {displayWeather}
+                      {context.city ? ` · ${context.city}` : ''}
                     </Text>
-                  </View>
+                  </TouchableOpacity>
                 )}
               </View>
 
@@ -669,9 +742,9 @@ function MainScreen() {
                   <View className="bg-black/30 px-3 py-1 rounded-full">
                     <Text style={{ color: '#a7f3d0' }} className="text-[11px]">
                       {context.speedMph > 15
-                        ? `${t.traveling} · ${context.speedMph} mph`
+                        ? `${t.traveling} · ${displaySpeed}`
                         : context.speedMph > 3
-                        ? `${t.walking} · ${context.speedMph} mph`
+                        ? `${t.walking} · ${displaySpeed}`
                         : t.stationary}
                     </Text>
                   </View>
@@ -769,11 +842,17 @@ function MainScreen() {
               {prayerData?.timings ? (
                 <>
                   <View className="mb-4">
-                    <Text style={{ color: '#6ee7b7' }} className="text-sm font-bold">
-                      {prayerData.hijriDate}
+                    <Text
+                      style={{ color: '#6ee7b7', textAlign: isAr ? 'right' : 'left' }}
+                      className="text-sm font-bold"
+                    >
+                      {displayHijriDate}
                     </Text>
-                    <Text style={{ color: '#64748b' }} className="text-xs mt-0.5">
-                      {prayerData.gregorianDate} · {prayerData.methodName}
+                    <Text
+                      style={{ color: '#64748b', textAlign: isAr ? 'right' : 'left' }}
+                      className="text-xs mt-0.5"
+                    >
+                      {`${prayerData.gregorianDate} · ${prayerData.methodName}`}
                     </Text>
                   </View>
 
@@ -827,7 +906,7 @@ function MainScreen() {
                           </Text>
                           {isNext && (
                             <Text style={{ color: '#34d399' }} className="text-[11px] font-medium">
-                              · {t.inPrefix} {nextPrayer.countdown}
+                              · {nextCountdownLabel}
                             </Text>
                           )}
                         </View>
@@ -926,6 +1005,7 @@ function MainScreen() {
         )}
       </ScrollView>
       <SalamGreeting />
+      <HelpModal visible={showHelp} onClose={() => setShowHelp(false)} lang={lang} />
     </SafeAreaView>
   );
 }

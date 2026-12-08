@@ -11,6 +11,32 @@ app.use(express.json());
 
 const PORT = process.env.PORT || 5000;
 
+const COUNTRY_PRAYER_METHODS = {
+  US: 2, // ISNA (North America)
+  CA: 2, // ISNA
+  DZ: 19, // Algerian Ministry of Religious Affairs
+  MA: 21, // Morocco Ministry of Habous
+  TN: 18, // Tunisia
+  EG: 5, // Egyptian General Authority
+  SA: 4, // Umm Al-Qura (Makkah)
+  AE: 16, // Dubai / UAE
+  QA: 10, // Qatar
+  KW: 9, // Kuwait
+  TR: 13, // Diyanet (Turkey)
+  PK: 1, // University of Islamic Sciences, Karachi
+  IN: 1,
+  BD: 1,
+  MY: 17, // JAKIM
+  SG: 11, // MUIS
+  ID: 20, // Kemenag
+  FR: 12, // UOIF
+  RU: 14, // Spiritual Admin of Muslims of Russia
+};
+
+function getPrayerMethodByCountry(countryCode) {
+  return COUNTRY_PRAYER_METHODS[countryCode] || 3; // 3 = Muslim World League (Global)
+}
+
 // Connect to MongoDB Atlas
 mongoose
   .connect(process.env.MONGO_URI)
@@ -113,6 +139,12 @@ app.post('/api/context', async (req, res) => {
     const windMph = Math.round(weatherData.wind?.speed || 0);
     const sunrise = weatherData.sys?.sunrise;
     const sunset = weatherData.sys?.sunset;
+    const country = weatherData.sys?.country || 'US';
+    const city = weatherData.name || '';
+    const tempC = Math.round(((weatherData.main?.temp || 32) - 32) * (5 / 9));
+    const speedKmh = Number((speedMph * 1.60934).toFixed(1));
+    const recommendedUnit = country === 'US' ? 'imperial' : 'metric';
+    const recommendedPrayerMethod = getPrayerMethodByCountry(country);
     const nowSec = Math.floor(Date.now() / 1000);
 
     let activeTimeWindow = null;
@@ -159,30 +191,39 @@ app.post('/api/context', async (req, res) => {
     }
 
     res.json({
-      context: {
-        lat,
-        lon,
-        speedMph: Number(speedMph.toFixed(1)),
-        weatherMain,
-        weatherDesc,
-        tempF,
-        windMph,
-        activeTimeWindow,
-        enteredMosque,
-        exitedMosque,
-        sunrise,
-        sunset,
-      },
-      triggeredDuas,
-    });
+  context: {
+    lat,
+    lon,
+    city,
+    country,
+    speedMph: Number(speedMph.toFixed(1)),
+    speedKmh,
+    weatherMain,
+    weatherDesc,
+    tempF,
+    tempC,
+    windMph,
+    recommendedUnit,
+    recommendedPrayerMethod,
+    activeTimeWindow,
+    enteredMosque,
+    exitedMosque,
+    sunrise,
+    sunset,
+  },
+  triggeredDuas,
+});
   } catch (err) {
     console.error('Context evaluation error:', err.message);
     res.status(500).json({ error: 'Failed to evaluate context' });
   }
 });
 // Fetch live Sunni Islamic Prayer Times & Hijri Date via AlAdhan API
+// Fetch live Sunni Islamic Prayer Times & Hijri Date via AlAdhan API
 app.get('/api/prayer-times', async (req, res) => {
-  const { lat, lon, method = 2 } = req.query; // method 2 = ISNA, 3 = MWL, 4 = Umm Al-Qura
+  const { lat, lon, country, method } = req.query;
+  const resolvedMethod = method || (country ? getPrayerMethodByCountry(country) : 3);
+
   if (!lat || !lon) {
     return res.status(400).json({ error: 'lat and lon are required' });
   }
@@ -193,7 +234,7 @@ app.get('/api/prayer-times', async (req, res) => {
       params: {
         latitude: lat,
         longitude: lon,
-        method,
+        method: resolvedMethod,
       },
       timeout: 10000,
     });
@@ -220,7 +261,7 @@ app.get('/api/prayer-times', async (req, res) => {
       },
       hijriDate: `${data.date.hijri.day} ${data.date.hijri.month.en} ${data.date.hijri.year} AH`,
       gregorianDate: data.date.readable,
-      methodName: data.meta?.method?.name || 'ISNA',
+      methodName: data.meta?.method?.name || 'Muslim World League',
     });
   } catch (err) {
     console.error('Prayer times error:', err.message);
